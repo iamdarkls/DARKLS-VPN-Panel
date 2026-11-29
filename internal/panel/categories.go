@@ -8,11 +8,11 @@ func inferCategory(id string) string {
 		return "adult"
 	}
 	switch id {
-	case "youtube", "tiktok", "netflix", "twitch":
+	case "youtube", "tiktok", "netflix":
 		return "video"
-	case "chatgpt", "gemini", "claude", "grok", "perplexity":
+	case "chatgpt", "gemini", "claude", "grok":
 		return "ai"
-	case "instagram", "twitter", "facebook", "linkedin", "snapchat", "threads", "bluesky":
+	case "instagram", "twitter", "facebook", "linkedin", "snapchat":
 		return "social"
 	case "telegram", "discord", "signal", "viber", "whatsapp", "facetime":
 		return "messaging"
@@ -24,7 +24,7 @@ func inferCategory(id string) string {
 		return "news"
 	case "notion", "miro", "canva", "adobe", "autodesk", "wrike":
 		return "work"
-	case "grammarly", "speedtest", "chess", "rutracker", "rutor", "proton":
+	case "grammarly", "speedtest", "chess", "rutracker", "rutor":
 		return "tools"
 	}
 	return "custom"

@@ -6,7 +6,7 @@ const { showReviewed, reviewed, pending, visible, decide, busy } = useCatalogUpd
 <template>
   <PanelBox
     title="Обновления каталога"
-    description="Выбери дополнения отдельно для каждой группы. Новые группы выключены; изменения вступят в силу после обычного применения с предпросмотром."
+    description="Просмотри дополнения и откат доменов для каждой группы. Новые группы выключены; изменения вступят в силу после обычного применения с предпросмотром."
   >
     <p role="status">Предложений: {{ pending.length }}</p>
     <label class="quic-label">
@@ -15,12 +15,15 @@ const { showReviewed, reviewed, pending, visible, decide, busy } = useCatalogUpd
     </label>
     <details v-for="item in visible" :key="item.id">
       <summary>
-        {{ item.group.name }} · {{ item.new ? 'новая группа' : 'новые домены' }}:
-        {{ item.missing.length }}{{ reviewed(item) ? ' · рассмотрено' : '' }}
+        {{ item.group.name }} ·
+        {{
+          item.remove?.length ? 'откат доменов 2.3.6' : item.new ? 'новая группа' : 'новые домены'
+        }}: {{ item.remove?.length || item.missing.length
+        }}{{ reviewed(item) ? ' · рассмотрено' : '' }}
       </summary>
-      <pre class="log-box">{{ item.missing.join('\n') }}</pre>
+      <pre class="log-box">{{ (item.remove?.length ? item.remove : item.missing).join('\n') }}</pre>
       <button type="button" class="primary" :disabled="busy" @click="decide(item, true)">
-        Добавить в черновик
+        {{ item.remove?.length ? 'Удалить из черновика' : 'Добавить в черновик' }}
       </button>
       <button type="button" class="secondary" :disabled="busy" @click="decide(item, false)">
         Отклонить

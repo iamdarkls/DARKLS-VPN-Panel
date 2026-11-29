@@ -41,22 +41,6 @@ func TestCatalogProposalsPreserveGroupsAndRespectDecisions(t *testing.T) {
 	}
 }
 
-func TestChatGPTCatalogOffersSitesForExistingGroup(t *testing.T) {
-	st := State{Groups: []Group{{ID: "my-chatgpt", Name: "My ChatGPT", Enabled: false, Domains: []string{"chatgpt.com", "example.org"}}}}
-	for _, update := range catalogUpdates(st) {
-		if update.ID != "chatgpt" {
-			continue
-		}
-		if update.New || update.Group.Enabled || update.Group.ID != "my-chatgpt" ||
-			!slices.Contains(update.Missing, "chatgpt.site") ||
-			!slices.Contains(update.Group.Domains, "example.org") {
-			t.Fatalf("incorrect ChatGPT catalog update: %+v", update)
-		}
-		return
-	}
-	t.Fatal("missing ChatGPT catalog update")
-}
-
 func TestNewCatalogGroupsRemainDisabled(t *testing.T) {
 	for _, p := range catalogUpdates(State{}) {
 		if !p.New || p.Group.Enabled || len(p.Missing) == 0 {
@@ -84,5 +68,21 @@ func TestCatalogDecisionPersistsWithoutChangingLiveRoutes(t *testing.T) {
 		if strings.Contains(call, "reload-dns.sh") || strings.Contains(call, "vpn.sh start") {
 			t.Fatal("decision changed routes", call)
 		}
+	}
+}
+
+func TestCatalogRollback236TargetsOnlySavedAdditions(t *testing.T) {
+	g := Group{ID: "my-telegram", Name: "Мой Telegram", Enabled: true, Domains: []string{"telegram.org", "comments.app", "custom.example"}}
+	state := State{Groups: []Group{g}}
+	updates := catalogRollback(state)
+	if len(updates) != 1 || updates[0].ID != "rollback-236-telegram" ||
+		updates[0].Group.ID != g.ID || !slices.Equal(updates[0].Remove, []string{"comments.app"}) {
+		t.Fatalf("unexpected rollback preview: %+v", updates)
+	}
+	if !slices.Equal(state.Groups[0].Domains, []string{"telegram.org", "comments.app", "custom.example"}) {
+		t.Fatal("rollback preview changed live settings")
+	}
+	if len(catalogRollback(State{Groups: []Group{{ID: "telegram", Domains: []string{"comments.app"}}}})) != 0 {
+		t.Fatal("rollback would leave an empty group")
 	}
 }

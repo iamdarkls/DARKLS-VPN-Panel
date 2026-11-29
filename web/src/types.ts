@@ -25,6 +25,7 @@ export interface CatalogUpdate {
   digest: string;
   group: Group;
   missing: string[];
+  remove?: string[];
   new: boolean;
 }
 export interface PanelState {

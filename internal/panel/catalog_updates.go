@@ -14,6 +14,7 @@ type CatalogUpdate struct {
 	Digest  string   `json:"digest"`
 	Group   Group    `json:"group"`
 	Missing []string `json:"missing"`
+	Remove  []string `json:"remove,omitempty"`
 	New     bool     `json:"new"`
 }
 
@@ -27,30 +28,10 @@ func catalogUpdates(st State) []CatalogUpdate {
 			sum := sha256.Sum256(data)
 			proposal := CatalogUpdate{ID: spec.ID, Digest: hex.EncodeToString(sum[:]), Group: spec, New: true, Missing: []string{}}
 			present := map[string]bool{}
-			index := -1
-			for i, g := range st.Groups {
-				if g.ID == spec.ID {
-					index = i
-					break
-				}
-			}
-			if index < 0 {
-				for i, g := range st.Groups {
-					for _, d := range g.Domains {
-						if d == spec.Domains[0] {
-							index = i
-							break
-						}
-					}
-					if index >= 0 {
-						break
-					}
-				}
-			}
-			if index >= 0 {
+			if group, ok := catalogGroup(st.Groups, spec); ok {
 				proposal.New = false
-				proposal.Group = st.Groups[index]
-				for _, d := range st.Groups[index].Domains {
+				proposal.Group = group
+				for _, d := range group.Domains {
 					present[d] = true
 				}
 			} else {
@@ -68,5 +49,5 @@ func catalogUpdates(st State) []CatalogUpdate {
 			}
 		}
 	}
-	return out
+	return append(catalogRollback(st), out...)
 }

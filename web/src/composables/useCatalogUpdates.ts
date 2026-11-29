@@ -11,9 +11,13 @@ export function useCatalogUpdates() {
     catalogUpdates.value
       .map((item) => {
         const group = draft.value?.groups.find((g) => g.id === item.group.id);
-        return { ...item, missing: item.missing.filter((d) => !group?.domains.includes(d)) };
+        return {
+          ...item,
+          missing: item.missing.filter((d) => !group?.domains.includes(d)),
+          remove: item.remove?.filter((d) => group?.domains.includes(d)),
+        };
       })
-      .filter((item) => item.missing.length)
+      .filter((item) => item.missing.length || item.remove?.length)
   );
   const pending = computed(() => proposals.value.filter((item) => !reviewed(item)));
   const visible = computed(() => (showReviewed.value ? proposals.value : pending.value));
@@ -23,7 +27,7 @@ export function useCatalogUpdates() {
     if (accept) {
       let group = state.groups.find((g) => g.id === item.group.id);
       if (!group && !item.new) {
-        notice('Группа удалена из черновика. Обнови сведения перед добавлением.', true);
+        notice('Группа удалена из черновика. Обнови сведения каталога.', true);
         return;
       }
       if (!group) {
@@ -34,13 +38,22 @@ export function useCatalogUpdates() {
         group = clone(item.group);
         state.groups.push(group);
       }
-      group.domains = [...new Set([...group.domains, ...item.missing])];
+      const domains = [...new Set([...group.domains, ...item.missing])].filter(
+        (domain) => !item.remove?.includes(domain)
+      );
+      if (!domains.length) {
+        notice('Сохрани хотя бы один домен в группе.', true);
+        return;
+      }
+      group.domains = domains;
     }
     state.catalog_choices ||= {};
     state.catalog_choices[item.id] = item.digest;
     notice(
       accept
-        ? 'Домены добавлены в черновик. Нажми «Применить изменения».'
+        ? item.remove?.length
+          ? 'Домены удалены из черновика. Нажми «Применить изменения».'
+          : 'Домены добавлены в черновик. Нажми «Применить изменения».'
         : 'Предложение отклонено в черновике. Примени изменения, чтобы сохранить решение.'
     );
   }
