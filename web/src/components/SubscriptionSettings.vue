@@ -6,7 +6,10 @@ import type { SubscriptionStatus } from '../types';
 import CredentialScope from './CredentialScope.vue';
 import PanelBox from './PanelBox.vue';
 
-const props = defineProps<{ settings?: SubscriptionStatus; reload: () => Promise<void> }>();
+const props = defineProps<{
+  settings: SubscriptionStatus | undefined;
+  reload: () => Promise<void>;
+}>();
 const {
   source,
   profile,
@@ -18,7 +21,7 @@ const {
   dirty,
   pending,
   run,
-  results,
+  resultLabel,
   submit,
 } = useSubscription(
   () => props.settings,
@@ -40,7 +43,7 @@ const {
       {{ settings.auto ? 'Автообновление включено.' : 'Автообновление выключено.' }}
     </p>
     <p v-if="settings?.result.code" class="muted">
-      {{ stamp(settings.result.checked_at) }} · {{ results[settings.result.code] }}
+      {{ stamp(settings.result.checked_at) }} · {{ resultLabel(settings.result.code) }}
       <span v-if="settings.result.message">— {{ settings.result.message }}</span>
     </p>
     <div>

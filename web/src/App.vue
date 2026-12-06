@@ -1,12 +1,20 @@
 <script setup lang="ts">
 import { vSearchGuard } from './directives/searchGuard';
 import { applyPhaseLabel, applyStepLabel, applyStateLabel } from './labels';
-import { applyProgress, dismissApplyProgress } from './stores/draft';
 import { hasUnsavedForms } from './stores/forms';
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { api } from './api';
 import { auth, login, logoutLocal, initialize } from './stores/session';
-import { dirty, preview, prepareApply, cancelApply, apply, discard } from './stores/draft';
+import {
+  apply,
+  applyProgress,
+  cancelApply,
+  dirty,
+  discard,
+  dismissApplyProgress,
+  prepareApply,
+  preview,
+} from './stores/draft';
 import { busy } from './stores/sessionState';
 import {
   exclusiveOperation,
@@ -54,19 +62,15 @@ watch(
     if (!value) logsOpen.value = false;
   }
 );
-const filteredMenus = computed(() =>
-  menus
-    .map(
-      ([name, items]) =>
-        [
-          name,
-          items.filter((id) =>
-            views[id].title.toLowerCase().includes(menuSearch.value.toLowerCase())
-          ),
-        ] as [string, View[]]
-    )
-    .filter(([, items]) => items.length)
-);
+const filteredMenus = computed(() => {
+  const query = menuSearch.value.toLowerCase();
+  return menus
+    .map(([name, items]): [string, View[]] => [
+      name,
+      items.filter((id) => views[id].title.toLowerCase().includes(query)),
+    ])
+    .filter(([, items]) => items.length);
+});
 function navigate(id: View) {
   if (id === 'logs') logsOpen.value = true;
   else view.value = id;

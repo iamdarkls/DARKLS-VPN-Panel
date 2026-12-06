@@ -5,6 +5,26 @@ import { registerUnsaved } from '../stores/forms';
 import { refreshStatus } from '../stores/vpn';
 import type { SubscriptionStatus } from '../types';
 
+interface SubscriptionReview {
+  id?: string;
+  profile?: string;
+  changes: string[];
+}
+
+interface SubscriptionCatalog {
+  profiles: { name: string }[];
+  unavailable: number;
+  truncated: boolean;
+}
+
+const resultLabels = new Map([
+  ['updated', 'Профиль обновлён и проверен'],
+  ['unchanged', 'Изменений нет'],
+  ['error', 'Обновить профиль не удалось'],
+]);
+
+const resultLabel = (code: string) => resultLabels.get(code) ?? 'Подписка проверена';
+
 /** One form owns its credentials, draft and preview. Fetching a catalog never applies a profile. */
 export function useSubscription(
   settings: () => SubscriptionStatus | undefined,
@@ -14,18 +34,8 @@ export function useSubscription(
     profile = ref(''),
     auto = ref(false),
     password = ref('');
-  interface Review {
-    id?: string;
-    profile?: string;
-    changes: string[];
-  }
-  interface Catalog {
-    profiles: { name: string }[];
-    unavailable: number;
-    truncated: boolean;
-  }
-  const review = ref<Review>();
-  const catalog = ref<Catalog>();
+  const review = ref<SubscriptionReview>();
+  const catalog = ref<SubscriptionCatalog>();
   const hasCatalogChoice = computed(
     () => !catalog.value || catalog.value.profiles.some((item) => item.name === profile.value)
   );
@@ -59,11 +69,6 @@ export function useSubscription(
     source.value = '';
     password.value = '';
   });
-  const results: Record<string, string> = {
-    updated: 'Профиль обновлён и проверен',
-    unchanged: 'Изменений нет',
-    error: 'Обновить профиль не удалось',
-  };
   async function submit(action: 'list' | 'save' | 'preview' | 'apply' | 'remove') {
     if (!password.value) throw new Error('Введи пароль панели.');
     if ((action === 'preview' || action === 'apply') && dirty.value)
@@ -78,7 +83,7 @@ export function useSubscription(
       if (action === 'list') {
         const url = source.value;
         catalog.value = undefined;
-        const list = await api<Catalog>('subscription', 'POST', {
+        const list = await api<SubscriptionCatalog>('subscription', 'POST', {
           action,
           url,
           password: password.value,
@@ -86,13 +91,13 @@ export function useSubscription(
         if (source.value !== url) return;
         catalog.value = list;
         if (!hasCatalogChoice.value)
-          profile.value = list.profiles.length === 1 ? list.profiles[0].name : '';
+          profile.value = list.profiles.length === 1 ? (list.profiles[0]?.name ?? '') : '';
         notice(list.profiles.length ? 'Профили подписки загружены.' : 'Нет профилей для выбора.');
         return;
       }
       if (action === 'preview') {
         review.value = undefined;
-        review.value = await api<Review>('subscription', 'POST', {
+        review.value = await api<SubscriptionReview>('subscription', 'POST', {
           action,
           password: password.value,
         });
@@ -121,7 +126,7 @@ export function useSubscription(
       if (result.code === 'updated') await refreshStatus();
       notice(
         result.code
-          ? results[result.code] || 'Подписка проверена'
+          ? resultLabel(result.code)
           : action === 'save'
             ? 'Подписка сохранена и привязана к основному профилю.'
             : 'Подписка удалена. VPN не изменён.'
@@ -143,7 +148,7 @@ export function useSubscription(
     dirty,
     pending,
     run,
-    results,
+    resultLabel,
     submit,
   };
 }

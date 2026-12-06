@@ -14,10 +14,10 @@ export function useCatalogUpdates() {
         return {
           ...item,
           missing: item.missing.filter((d) => !group?.domains.includes(d)),
-          remove: item.remove?.filter((d) => group?.domains.includes(d)),
+          remove: (item.remove ?? []).filter((d) => group?.domains.includes(d)),
         };
       })
-      .filter((item) => item.missing.length || item.remove?.length)
+      .filter((item) => item.missing.length || item.remove.length)
   );
   const pending = computed(() => proposals.value.filter((item) => !reviewed(item)));
   const visible = computed(() => (showReviewed.value ? proposals.value : pending.value));

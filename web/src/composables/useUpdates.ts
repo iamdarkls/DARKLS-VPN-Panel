@@ -98,7 +98,7 @@ export function useUpdates(core: Ref<{ refresh: () => Promise<void> } | undefine
     uploadProgress.value = 'Загружаем и проверяем пакет…';
     let accepted = false;
     try {
-      const d = await api<{ job: Job }>('update', 'POST', form, true);
+      const d = await api<{ job: Job }>('update', 'POST', form);
       accepted = true;
       uploadPassword.value = '';
       await waitForPanelUpdate(d.job, (m) => (uploadProgress.value = m));

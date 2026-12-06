@@ -123,7 +123,7 @@ export function unpack(out: Outbound): ConnectionFields {
 // Clone the revealed outbound and update known fields only. Unfamiliar XHTTP,
 // gRPC and sockopt settings survive round-trips through the manual editor.
 export function pack(base: Outbound | undefined, fields: ConnectionFields): string {
-  const out = base ? clone(base) : ({ protocol: 'vless' } as Outbound);
+  const out: Outbound = base ? clone(base) : { protocol: 'vless' };
   if (out.protocol !== 'vless') throw new Error('Для этого протокола используй outbound JSON.');
   if (
     !fields.address.trim() ||
