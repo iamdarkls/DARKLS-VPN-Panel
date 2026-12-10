@@ -225,11 +225,21 @@ func TestOlderPackageNeedsExplicitVerifiedReturnPath(t *testing.T) {
 }
 
 func TestDisabledApplyProgressDoesNotClaimLiveRules(t *testing.T) {
-	s, _ := fixture(t)
+	s, runner := fixture(t)
 	atomicWrite(filepath.Join(s.root, "autostart.disabled"), []byte{})
 	state, _ := s.state()
+	state.Policy = DevicePolicy{Mode: "include", Devices: []DeviceRef{{MAC: "02:11:22:33:44:55"}}}
 	if _, e := s.apply(state, s.revision()); e != nil {
 		t.Fatal(e)
+	}
+	for _, call := range runner.calls {
+		if strings.HasPrefix(call, "iptables ") || strings.HasPrefix(call, "ipset ") {
+			t.Fatalf("disabled VPN touched live rules: %s", call)
+		}
+	}
+	saved, err := s.state()
+	if err != nil || saved.Policy.Mode != "include" || len(saved.Policy.Devices) != 1 {
+		t.Fatalf("device policy was not saved: %+v, %v", saved.Policy, err)
 	}
 	p := s.readApplyProgress()
 	if !p.Disabled || !p.Verified || !strings.Contains(p.Message, "VPN выключен") {

@@ -154,6 +154,10 @@ func (s *Server) lanDevices() []LANDevice {
 	return parseLANDevices(string(leases), string(arp))
 }
 func (s *Server) syncDevices(force bool) error {
+	if s.disabled() {
+		// Startup forces a sync after creating chains from the saved policy.
+		return nil
+	}
 	st, e := s.state()
 	if e != nil {
 		return e
@@ -201,7 +205,7 @@ func (s *Server) syncDevices(force bool) error {
 			}
 			args = append(args, "--match-set", "darkls_devices", "src", "-j", "RETURN")
 			if out, e := s.run("iptables", args...); e != nil {
-				return fmt.Errorf("правила устройств: %s", limited(out))
+				return fmt.Errorf("правила устройств (%s/%s): %s", spec[0], spec[1], limited(out))
 			}
 		}
 	}
