@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-var version = "2.3.9"
+var version = "2.4.0"
 
 func tuneRuntime() {
 	// The local control panel has little parallel work. Bound Go's memory target

@@ -160,15 +160,6 @@ func (s *Server) apply(st State, expected string, operationID ...string) (backup
 	if expected != s.revision() {
 		return "", errors.New("CONFLICT: настройки изменились; обновите страницу")
 	}
-	config := dnsConfigForState(st)
-	tmp := filepath.Join(s.dir, "dnsmasq-candidate.conf")
-	if err = atomicWrite(tmp, config); err != nil {
-		return "", err
-	}
-	defer os.Remove(tmp)
-	if out, e := s.run("dnsmasq", "--test", "--conf-file="+tmp); e != nil {
-		return "", fmt.Errorf("проверка DNS: %s", limited(out))
-	}
 	release, e := s.pause()
 	if e != nil {
 		return "", e
@@ -178,6 +169,15 @@ func (s *Server) apply(st State, expected string, operationID ...string) (backup
 	// between validation and acquiring the lock.
 	if expected != s.revision() {
 		return "", errors.New("CONFLICT: настройки изменились; обновите страницу")
+	}
+	config := dnsConfigForState(st)
+	tmp := filepath.Join(s.dir, "dnsmasq-candidate.conf")
+	if err = atomicWrite(tmp, config); err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp)
+	if out, e := s.run("dnsmasq", "--test", "--conf-file="+tmp); e != nil {
+		return "", fmt.Errorf("проверка DNS: %s", limited(out))
 	}
 	oldConfig, err := os.ReadFile(filepath.Join(s.root, "dnsmasq-vpn.conf"))
 	if err != nil {
@@ -211,14 +211,12 @@ func (s *Server) apply(st State, expected string, operationID ...string) (backup
 		if err != nil {
 			s.applyStage("rollback", backup)
 			re := s.restoreFiles(backup)
-			rr := s.reloadRouting(true, true)
+			var rr error
 			if re == nil {
-				if pe := s.syncGroupRouting(); pe != nil && rr == nil {
-					rr = pe
+				rr = s.reloadRouting(true, true)
+				if rr == nil {
+					rr = s.syncGroupRouting()
 				}
-			}
-			if de := s.syncDevices(true); de != nil && rr == nil {
-				rr = de
 			}
 			if re != nil || rr != nil {
 				err = fmt.Errorf("%v; восстановление: файлы=%v, VPN=%v", err, re, rr)
@@ -254,11 +252,6 @@ func (s *Server) apply(st State, expected string, operationID ...string) (backup
 	s.applyStage("routing", backup)
 	if err = s.reloadRouting(!bytes.Equal(oldConfig, config), !bytes.Equal(oldTG, tg)); err != nil {
 		return backup, err
-	}
-	if !bytes.Equal(jsonBytes(oldState.Policy), jsonBytes(st.Policy)) {
-		if err = s.syncDevices(true); err != nil {
-			return backup, err
-		}
 	}
 	if routingChanged || !bytes.Equal(oldConfig, config) {
 		if err = s.syncGroupRouting(); err != nil {

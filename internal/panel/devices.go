@@ -167,25 +167,15 @@ func (s *Server) syncDevices(force bool) error {
 	if !force && !changed {
 		return nil
 	}
-	digestPath := s.runtimePath("device-digest")
-	if p.Mode != "all" {
-		for _, args := range [][]string{{"create", "darkls_devices", "hash:ip", "family", "inet", "-exist"}, {"create", "darkls_dev_next", "hash:ip", "family", "inet", "-exist"}, {"flush", "darkls_dev_next"}} {
-			if out, e := s.run("ipset", args...); e != nil {
-				return fmt.Errorf("набор устройств: %s", limited(out))
-			}
-		}
-		defer s.run("ipset", "destroy", "darkls_dev_next")
-		for _, ip := range ips {
-			if out, e := s.run("ipset", "add", "darkls_dev_next", ip, "-exist"); e != nil {
-				return fmt.Errorf("IP устройства: %s", limited(out))
-			}
-		}
-		if out, e := s.run("ipset", "swap", "darkls_dev_next", "darkls_devices"); e != nil {
-			return fmt.Errorf("замена набора устройств: %s", limited(out))
-		}
+	if err := s.replaceDeviceSet(p, ips); err != nil {
+		return err
+	}
+	// The boot hook still configures the legacy chains before LAN hooks attach.
+	// DHCP/ARP updates only swap addresses; the installed rules already use the set.
+	if !force {
+		return atomicWrite(s.runtimePath("device-digest"), []byte(digest))
 	}
 	for _, spec := range [][2]string{{"nat", "DV_NAT"}, {"mangle", "DV_UDP"}} {
-		// These chains already exist during vpn.sh startup, before LAN hooks attach.
 		for _, negate := range []bool{false, true} {
 			args := []string{"-t", spec[0], "-D", spec[1], "-m", "set"}
 			if negate {
@@ -209,7 +199,28 @@ func (s *Server) syncDevices(force bool) error {
 			}
 		}
 	}
-	return atomicWrite(digestPath, []byte(digest))
+	return atomicWrite(s.runtimePath("device-digest"), []byte(digest))
+}
+
+func (s *Server) replaceDeviceSet(p DevicePolicy, ips []string) error {
+	if p.Mode == "all" {
+		return nil
+	}
+	for _, args := range [][]string{{"create", "darkls_devices", "hash:ip", "family", "inet", "-exist"}, {"create", "darkls_dev_next", "hash:ip", "family", "inet", "-exist"}, {"flush", "darkls_dev_next"}} {
+		if out, e := s.run("ipset", args...); e != nil {
+			return fmt.Errorf("набор устройств: %s", limited(out))
+		}
+	}
+	defer s.run("ipset", "destroy", "darkls_dev_next")
+	for _, ip := range ips {
+		if out, e := s.run("ipset", "add", "darkls_dev_next", ip, "-exist"); e != nil {
+			return fmt.Errorf("IP устройства: %s", limited(out))
+		}
+	}
+	if out, e := s.run("ipset", "swap", "darkls_dev_next", "darkls_devices"); e != nil {
+		return fmt.Errorf("замена набора устройств: %s", limited(out))
+	}
+	return nil
 }
 
 // devicePlan is read-only. The fast loop can skip flock and /proc scans when

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -27,6 +28,9 @@ func TestMaintenanceSkipsProcessScanForUnchangedDevicePolicy(t *testing.T) {
 	s.maintenanceTick()
 	if len(r.calls) == 0 {
 		t.Fatal("changed policy was not applied")
+	}
+	if strings.Contains(strings.Join(r.calls, "\n"), "iptables ") {
+		t.Fatal("DHCP refresh rewrote firewall rules", r.calls)
 	}
 	before := len(r.calls)
 	if err := os.Remove(lock); err != nil {

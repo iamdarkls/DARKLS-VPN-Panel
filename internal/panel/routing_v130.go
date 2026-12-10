@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -62,7 +63,9 @@ func dnsConfigForState(st State) []byte {
 }
 func (s *Server) groupRegistry() map[string]string {
 	m := map[string]string{}
-	_ = readJSON(s.runtimePath("group-registry.json"), &m)
+	if e := readJSON(s.runtimePath("group-registry.json"), &m); e != nil || m == nil {
+		return map[string]string{}
+	}
 	return m
 }
 func (s *Server) ensureGroupSets(st State) error {
@@ -171,16 +174,39 @@ func buildPolicyRules(st State, reg map[string]string, excludes []string) (nat, 
 // Build an unreferenced body chain, then insert its jump before removing old
 // rules. No global flush, no Xray restart and no empty live-chain interval.
 func (s *Server) installBody(table, top, a, b string, rules []firewallRule) error {
-	_, _ = s.run("iptables", "-t", table, "-N", top)
-	old, _ := s.run("iptables", "-t", table, "-S", top)
+	old, err := s.run("iptables", "-t", table, "-S", top)
+	if err != nil {
+		if out, e := s.run("iptables", "-t", table, "-N", top); e != nil {
+			return fmt.Errorf("создание цепочки %s/%s: %s", table, top, limited(out))
+		}
+		old = nil
+	}
+	var previous []string
+	for _, line := range strings.Split(string(old), "\n") {
+		if rule, ok := strings.CutPrefix(line, "-A "+top+" "); ok {
+			previous = append(previous, rule)
+		}
+	}
 	candidate := a
-	if strings.Contains(string(old), "-j "+a) {
-		candidate = b
+	for _, rule := range previous {
+		switch rule {
+		case "-j " + a:
+			candidate = b
+		case "-j " + b:
+			candidate = a
+		default:
+			continue
+		}
+		break
 	}
 	// A previous interrupted commit may have left the inactive body's jump.
-	for i := 0; i < 3; i++ {
-		if _, e := s.run("iptables", "-t", table, "-D", top, "-j", candidate); e != nil {
-			break
+	count := len(previous)
+	for i := len(previous) - 1; i >= 0; i-- {
+		if previous[i] == "-j "+candidate {
+			if out, e := s.run("iptables", "-t", table, "-D", top, strconv.Itoa(i+1)); e != nil {
+				return fmt.Errorf("отключение резервной цепочки %s/%s: %s", table, candidate, limited(out))
+			}
+			count--
 		}
 	}
 	_, _ = s.run("iptables", "-t", table, "-N", candidate)
@@ -196,16 +222,10 @@ func (s *Server) installBody(table, top, a, b string, rules []firewallRule) erro
 	if out, e := s.run("iptables", "-t", table, "-I", top, "1", "-j", candidate); e != nil {
 		return fmt.Errorf("подключение правил: %s", limited(out))
 	}
-	// Deletion by index is bounded by the actual rules read before insertion.
-	count := 0
-	for _, l := range strings.Split(string(old), "\n") {
-		if strings.HasPrefix(l, "-A "+top+" ") {
-			count++
-		}
-	}
+	// Any legacy gate or old jump belongs after the newly installed jump.
 	for i := 0; i < count; i++ {
-		if _, e := s.run("iptables", "-t", table, "-D", top, "2"); e != nil {
-			break
+		if out, e := s.run("iptables", "-t", table, "-D", top, "2"); e != nil {
+			return fmt.Errorf("удаление прежних правил %s/%s: %s", table, top, limited(out))
 		}
 	}
 	return nil
@@ -221,7 +241,8 @@ func (s *Server) syncGroupRouting() error {
 	if e = s.ensureGroupSets(st); e != nil {
 		return e
 	}
-	if e = s.syncDevices(true); e != nil {
+	ips, digest, _ := s.devicePlan(st.Policy)
+	if e = s.replaceDeviceSet(st.Policy, ips); e != nil {
 		return e
 	}
 	if out, e := s.run("modprobe", "xt_TPROXY"); e != nil {
@@ -253,7 +274,7 @@ func (s *Server) syncGroupRouting() error {
 			}
 		}
 	}
-	return nil
+	return atomicWrite(s.runtimePath("device-digest"), []byte(digest))
 }
 func (s *Server) expandedChain(table, top string) string {
 	out, _ := s.run("iptables", "-t", table, "-S", top)

@@ -135,8 +135,8 @@ for name in reload-dns.sh devices-sync.sh; do mv "$PANEL/$name.new" "$PANEL/$nam
 mv "$BASE/watch.sh.new" "$BASE/watch.sh"
 mv "$BASE/vpn.sh.new" "$BASE/vpn.sh"
 chmod 700 "$BASE/watch.sh" "$BASE/vpn.sh"
-"$PANEL/darkls-panel" --sync-devices --force-devices
 "$PANEL/darkls-panel" --upgrade-policy
+"$PANEL/darkls-panel" --sync-groups
 if [ "$LOG_RESTART" -eq 1 ] && [ ! -f "$BASE/autostart.disabled" ]; then
   echo 'Reopening Xray log in append mode; VPN connections will reconnect once'
   sh "$BASE/vpn.sh" start

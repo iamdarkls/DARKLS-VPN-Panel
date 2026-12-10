@@ -31,7 +31,7 @@ esac
   c=http.client.HTTPConnection('127.0.0.1',18091,timeout=60);headers={'Origin':'http://127.0.0.1:18091','Content-Type':'application/json'};c.request('POST','/api/login',json.dumps({'user':'admin','password':password}),headers);r=c.getresponse();data=json.loads(r.read());assert r.status==200;cookie=r.getheader('Set-Cookie').split(';')[0];csrf=data['csrf']
   files={'darkls-panel':current.read_bytes()}
   for name in ['install-update.sh','reload-dns.sh','devices-sync.sh','watch.sh']:
-   s=(project/'release'/name).read_text().replace('BASE=/jffs/xray','BASE='+str(root)).replace('/jffs/scripts/usb-mount-script',str(usb)).replace('"$PANEL/darkls-panel" --update-catalog','"$PANEL/darkls-panel" --root "$BASE" --update-catalog').replace('"$PANEL/darkls-panel" --repair-instagram','"$PANEL/darkls-panel" --root "$BASE" --repair-instagram').replace('"$PANEL/darkls-panel" --sync-devices','"$PANEL/darkls-panel" --root "$BASE" --sync-devices')
+   s=(project/'release'/name).read_text().replace('BASE=/jffs/xray','BASE='+str(root)).replace('/jffs/scripts/usb-mount-script',str(usb)).replace('"$PANEL/darkls-panel" --update-catalog','"$PANEL/darkls-panel" --root "$BASE" --update-catalog').replace('"$PANEL/darkls-panel" --repair-instagram','"$PANEL/darkls-panel" --root "$BASE" --repair-instagram').replace('"$PANEL/darkls-panel" --sync-groups','"$PANEL/darkls-panel" --root "$BASE" --sync-groups')
    if name=='install-update.sh':
     s=s.replace('\"$PANEL/darkls-panel\" --upgrade-policy','true # native migration covered by Go fault-injection tests')
     s=s.replace('"$PANEL/darkls-panel" --enable-x-grok','touch "$PANEL/x-grok-enabled-v1" # native activation covered by Go rollback tests')

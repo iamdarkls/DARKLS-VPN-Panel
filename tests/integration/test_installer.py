@@ -10,6 +10,7 @@ for fail_first in [False,True]:
   home=Path(tmp);root=home/'xray';panel=root/'panel';panel.mkdir(parents=True);temp=home/'tmp';temp.mkdir();pkg=temp/'darkls-panel-update';pkg.mkdir()
   originals={'domains.txt':'youtube.com\napi.ipify.org\n','dnsmasq-vpn.conf':'port=10535\n','telegram-networks.txt':'149.154.160.0/20\n','watch.sh':'# DARKLS_PANEL_INTEGRATION\n','vpn.sh':'#!/bin/sh\nBASE=/jffs/xray\niptables -t filter -I INPUT 1 -j DV_IN\n'}
   for name,data in originals.items():(root/name).write_text(data)
+  (root/'autostart.disabled').touch()
   old_state=json.dumps({'version':1,'groups':[{'id':'youtube','name':'Мой YouTube','enabled':False,'domains':['youtube.com']},{'id':'custom','name':'Мои сайты','enabled':True,'domains':['api.ipify.org']}]})
   (panel/'state.json').write_text(old_state);(panel/'auth.json').write_text('{"preserved":true}')
   (panel/'service.sh').write_text('rm -f "'+str(temp/'darkls-panel.pid')+'"\n')
@@ -23,7 +24,7 @@ n=$((n+1));echo "$n" > "'''+str(home/'attempts')+'''"
 '''+('if [ "$n" -eq 1 ]; then exit 0; fi\n' if fail_first else '')+'echo '+str(os.getpid())+' > "'+str(temp/'darkls-panel.pid')+'"\n')
   shutil.copy(current,pkg/'darkls-panel')
   for name in ['install-update.sh','reload-dns.sh','devices-sync.sh','watch.sh']:
-   s=(project/'release'/name).read_text().replace('BASE=/jffs/xray','BASE='+str(root)).replace('/jffs/scripts/usb-mount-script',str(startup)).replace('"$PANEL/darkls-panel" --update-catalog','"$PANEL/darkls-panel" --root "$BASE" --update-catalog').replace('"$PANEL/darkls-panel" --repair-instagram','"$PANEL/darkls-panel" --root "$BASE" --repair-instagram').replace('"$PANEL/darkls-panel" --sync-devices','"$PANEL/darkls-panel" --root "$BASE" --sync-devices').replace('"/proc/$current_pid/cmdline"','"$PANEL/test-cmdline"').replace('/tmp/darkls-',str(temp)+'/darkls-').replace('/tmp/xray-arm64.zip',str(temp)+'/xray-arm64.zip').replace('/tmp/asusware-usbmount.zip',str(temp)+'/asusware-usbmount.zip')
+   s=(project/'release'/name).read_text().replace('BASE=/jffs/xray','BASE='+str(root)).replace('/jffs/scripts/usb-mount-script',str(startup)).replace('"$PANEL/darkls-panel" --update-catalog','"$PANEL/darkls-panel" --root "$BASE" --update-catalog').replace('"$PANEL/darkls-panel" --repair-instagram','"$PANEL/darkls-panel" --root "$BASE" --repair-instagram').replace('"$PANEL/darkls-panel" --sync-groups','"$PANEL/darkls-panel" --root "$BASE" --sync-groups').replace('"/proc/$current_pid/cmdline"','"$PANEL/test-cmdline"').replace('/tmp/darkls-',str(temp)+'/darkls-').replace('/tmp/xray-arm64.zip',str(temp)+'/xray-arm64.zip').replace('/tmp/asusware-usbmount.zip',str(temp)+'/asusware-usbmount.zip')
    s=s.replace('\"$PANEL/darkls-panel\" --upgrade-policy','true # native migration is covered by Go fault-injection tests')
    s=s.replace('"$PANEL/darkls-panel" --enable-x-grok','touch "$PANEL/x-grok-enabled-v1" # native activation covered by Go rollback tests')
    s=s.replace('"$PANEL/darkls-panel" --upgrade-service-dependencies','touch "$PANEL/service-dependencies-20261104-v1" # native migration covered by Go transaction tests')

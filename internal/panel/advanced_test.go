@@ -198,10 +198,14 @@ func TestHistoryIsBoundedAndKeepsOutageDuration(t *testing.T) {
 type tableRunner struct {
 	chains   map[string][][]string
 	failBody bool
+	fallback *fakeRunner
 }
 
-func (r *tableRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+func (r *tableRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	if name != "iptables" || len(args) < 4 {
+		if r.fallback != nil {
+			return r.fallback.Run(ctx, name, args...)
+		}
 		return nil, errors.New("unexpected command")
 	}
 	table, op, chain := args[1], args[2], args[3]
@@ -230,11 +234,17 @@ func (r *tableRunner) Run(_ context.Context, name string, args ...string) ([]byt
 		}
 		r.chains[key] = nil
 	case "-A":
+		if !exists {
+			return nil, bad
+		}
 		if r.failBody && strings.HasSuffix(chain, "B") {
 			return nil, errors.New("simulated allocation failure")
 		}
 		r.chains[key] = append(rules, append([]string{}, rest...))
 	case "-I":
+		if !exists {
+			return nil, bad
+		}
 		i, e := strconv.Atoi(rest[0])
 		if e != nil || i < 1 || i > len(rules)+1 {
 			return nil, bad
@@ -244,6 +254,13 @@ func (r *tableRunner) Run(_ context.Context, name string, args ...string) ([]byt
 		copy(rules[i:], rules[i-1:])
 		rules[i-1] = rule
 		r.chains[key] = rules
+	case "-C":
+		for _, rule := range rules {
+			if strings.Join(rule, " ") == strings.Join(rest, " ") {
+				return nil, nil
+			}
+		}
+		return nil, bad
 	case "-D":
 		if len(rest) == 1 {
 			i, _ := strconv.Atoi(rest[0])
@@ -265,8 +282,38 @@ func (r *tableRunner) Run(_ context.Context, name string, args ...string) ([]byt
 	}
 	return nil, nil
 }
+func TestApplyRebuildsMissingChainsWithDevicePolicy(t *testing.T) {
+	s, fallback := fixture(t)
+	r := &tableRunner{fallback: fallback, chains: map[string][][]string{
+		"nat:PREROUTING": nil, "mangle:PREROUTING": nil, "filter:INPUT": nil,
+	}}
+	s.runner = r
+	st, _ := s.state()
+	st.Policy = DevicePolicy{Mode: "include", Devices: []DeviceRef{{MAC: "02:11:22:33:44:55"}}}
+	if err := atomicWrite(s.runtimePath("group-registry.json"), []byte("null")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.apply(st, s.revision()); err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range [][3]string{{"nat", "DV_NAT", "DV_NA"}, {"mangle", "DV_UDP", "DV_UA"}} {
+		top, body := r.chains[spec[0]+":"+spec[1]], r.chains[spec[0]+":"+spec[2]]
+		if len(top) != 1 || strings.Join(top[0], " ") != "-j "+spec[2] ||
+			len(body) == 0 || strings.Join(body[0], " ") != "-m set ! --match-set darkls_devices src -j RETURN" {
+			t.Fatalf("device gate missing from repaired rules: %s %v %v", spec[0], top, body)
+		}
+		hook := r.chains[spec[0]+":PREROUTING"]
+		if len(hook) != 1 || !strings.HasSuffix(strings.Join(hook[0], " "), "-j "+spec[1]) {
+			t.Fatalf("LAN hook missing: %s %v", spec[0], hook)
+		}
+	}
+	calls := strings.Join(fallback.calls, "\n")
+	if strings.Count(calls, "ipset swap darkls_dev_next darkls_devices") != 1 || strings.Contains(calls, "/vpn.sh ") {
+		t.Fatalf("device set should swap once without restarting VPN: %s", calls)
+	}
+}
 func TestRuleSwapFailureKeepsOldPolicyThenCommitsNew(t *testing.T) {
-	r := &tableRunner{chains: map[string][][]string{"nat:DV_NAT": {{"-j", "DV_NA"}}, "nat:DV_NA": {{"-p", "tcp", "-j", "RETURN"}}}, failBody: true}
+	r := &tableRunner{chains: map[string][][]string{"nat:DV_NAT": {{"-j", "DV_NA"}, {"-j", "DV_NB"}}, "nat:DV_NA": {{"-p", "tcp", "-j", "RETURN"}}}, failBody: true}
 	s := &Server{runner: r}
 	newRules := []firewallRule{{"-p", "udp", "--dport", "53", "-j", "REDIRECT", "--to-ports", "10535"}}
 	if e := s.installBody("nat", "DV_NAT", "DV_NA", "DV_NB", newRules); e == nil {
