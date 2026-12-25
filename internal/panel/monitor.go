@@ -2,9 +2,7 @@ package panel
 
 import (
 	"context"
-	"darkls-panel/internal/routerenv"
 	"errors"
-	"fmt"
 	"log"
 	"os"
 	"strconv"
@@ -66,15 +64,7 @@ func (s *Server) quickHealth(ctx context.Context) error {
 	if !pidMatches("/tmp/dnsmasq-vpn.pid", "dnsmasq-vpn.conf") {
 		return errors.New("процесс VPN DNS отсутствует")
 	}
-	for _, rule := range []struct{ table, chain, hook string }{{"nat", "DV_NAT", "PREROUTING"}, {"mangle", "DV_UDP", "PREROUTING"}, {"filter", "DV_IN", "INPUT"}} {
-		if _, err := scoped.run("iptables", "-t", rule.table, "-C", rule.hook, "-i", routerenv.LANInterface, "-s", routerenv.LANPrefix, "-j", rule.chain); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return fmt.Errorf("отсутствует подключение %s: %w", rule.chain, err)
-		}
-	}
-	return nil
+	return scoped.checkLANHooks()
 }
 
 func due(now, previous time.Time, interval time.Duration) bool {
@@ -149,38 +139,42 @@ func (m *Monitor) observe(ctx context.Context, now time.Time, quick func(context
 	quickErr := quick(quickCtx)
 	stopQuick()
 	reason := ""
-	structural := false
-	if quickErr != nil && !errors.Is(quickErr, context.DeadlineExceeded) && !errors.Is(quickErr, context.Canceled) {
-		reason = quickErr.Error()
-		structural = true
-	} else if quickErr == nil {
-		if due(now, m.lastDeep, time.Minute) {
-			err := router()
-			if !errors.Is(ctx.Err(), context.Canceled) {
-				m.lastDeep = now
-			}
-			// An aggregate deadline is an incomplete check, not a proven DNS outage.
-			if ctx.Err() == nil && !errors.Is(err, errDiagnosticIncomplete) && !errors.Is(err, context.Canceled) {
-				m.dnsFailures = failureStreak(m.dnsFailures, err)
-				if m.dnsFailures >= 2 {
-					reason = "Повторный отказ правил или VPN DNS: " + err.Error()
-				}
-			}
+	if errors.Is(quickErr, context.DeadlineExceeded) || errors.Is(quickErr, context.Canceled) || errors.Is(quickErr, errDiagnosticIncomplete) {
+		return "", false
+	}
+	if quickErr != nil {
+		return quickErr.Error(), true
+	}
+
+	// A manual check can interrupt the HTTPS half of a deep check.
+	// Pair both samples again on the next deep cycle to confirm recovery.
+	deep := due(now, m.lastDeep, time.Minute)
+	if deep {
+		err := router()
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			m.lastDeep = now
 		}
-		if now.Year() >= 2025 && due(now, m.lastProbe, 30*time.Second) && ctx.Err() == nil {
-			err := https()
-			if !errors.Is(ctx.Err(), context.Canceled) {
-				m.lastProbe = now
-			}
-			if ctx.Err() == nil {
-				m.httpsFailures = failureStreak(m.httpsFailures, err)
-				if m.httpsFailures >= 2 {
-					reason = "HTTPS через VPN не ответил на обеих целях дважды"
-				}
+		// An aggregate deadline is an incomplete check, not a proven DNS outage.
+		if ctx.Err() == nil && !errors.Is(err, errDiagnosticIncomplete) && !errors.Is(err, context.Canceled) {
+			m.dnsFailures = failureStreak(m.dnsFailures, err)
+			if m.dnsFailures >= 2 {
+				reason = "Повторный отказ правил или VPN DNS: " + err.Error()
 			}
 		}
 	}
-	return reason, structural
+	if now.Year() >= 2025 && (deep || due(now, m.lastProbe, 30*time.Second)) && ctx.Err() == nil {
+		err := https()
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			m.lastProbe = now
+		}
+		if ctx.Err() == nil {
+			m.httpsFailures = failureStreak(m.httpsFailures, err)
+			if m.httpsFailures >= 2 {
+				reason = "HTTPS через VPN не ответил на обеих целях дважды"
+			}
+		}
+	}
+	return reason, false
 }
 
 func (m *Monitor) recover(parent context.Context, reason string) {

@@ -2,6 +2,7 @@
 set -e
 BASE=/jffs/xray
 PID=/tmp/dnsmasq-vpn.pid
+dnsmasq --test --conf-file="$BASE/dnsmasq-vpn.conf"
 # Stop only our helper; never touch the stock DHCP/DNS service.
 if [ -s "$PID" ]; then
   dns_pid=$(cat "$PID")

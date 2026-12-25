@@ -30,29 +30,31 @@ func TestLogTrimmingKeepsTailAndAppendDescriptor(t *testing.T) {
 		t.Fatal(e)
 	}
 }
-func goodChains() (string, string, string) {
-	nat := "-A DV_NAT -p udp --dport 53 -j REDIRECT --to-ports 10535\n-A DV_NAT -p tcp --dport 53 -j REDIRECT --to-ports 10535\n"
-	udp := "-A DV_UDP -p udp --dport 53 -j RETURN\n"
-	for _, set := range []string{"darkls_vpn", "darkls_tg"} {
-		nat += "-A DV_NAT -p tcp -m set --match-set " + set + " dst -j REDIRECT --to-ports 12345\n"
-		udp += "-A DV_UDP -p udp -m set --match-set " + set + " dst -j TPROXY --on-ip 127.0.0.1 --on-port 12346 --tproxy-mark 0x1000000/0x1000000\n"
-	}
-	in := "-A DV_IN -p udp --dport 443 -m set --match-set darkls_yt dst -j REJECT --reject-with icmp-port-unreachable\n-A DV_IN -p udp -m mark --mark 0x1000000/0x1000000 -j ACCEPT\n-A DV_IN -p udp --dport 10535 -j ACCEPT\n-A DV_IN -p tcp -m multiport --dports 10535,12345 -j ACCEPT\n"
-	return nat, udp, in
-}
 func TestRouterDetectsPartialRulesWithoutDependingOnOptionOrder(t *testing.T) {
-	n, u, i := goodChains()
-	if e := validateRouterRules(n, u, i); e != nil {
-		t.Fatal(e)
-	}
-	if e := validateRouterRules(strings.ReplaceAll(n, "--to-ports 12345", "--to-ports 9"), u, i); e == nil {
-		t.Fatal("wrong TCP port accepted")
-	}
-	if e := validateRouterRules(n, strings.ReplaceAll(u, "--on-port 12346", "--on-port 9"), i); e == nil {
-		t.Fatal("wrong UDP port accepted")
-	}
-	if e := validateRouterRules(n, u, strings.ReplaceAll(i, "-j REJECT", "-j ACCEPT")); e == nil {
-		t.Fatal("lost QUIC rejection accepted")
+	st := State{Policy: DevicePolicy{Mode: "all"}, Groups: []Group{
+		{ID: "youtube", Enabled: true}, {ID: "telegram", Enabled: true},
+	}}
+	nat, udp, input := buildPolicyRules(st, nil, nil)
+	for _, test := range []struct {
+		rules []firewallRule
+		match string
+	}{
+		{nat, "--to-ports 12345"},
+		{udp, "--on-port 12346"},
+		{input, "-j REJECT"},
+	} {
+		var listing strings.Builder
+		for _, rule := range test.rules {
+			listing.WriteString("-A TEST " + strings.Join(rule, " ") + "\n")
+		}
+		actual := strings.ReplaceAll(listing.String(), "-p udp", "-m udp -p udp")
+		if !orderedPolicyMatches(actual, "TEST", test.rules) {
+			t.Fatal("valid rule rejected", actual)
+		}
+		broken := strings.Replace(actual, test.match, test.match+"9", 1)
+		if orderedPolicyMatches(broken, "TEST", test.rules) {
+			t.Fatal("invalid rule accepted", test.match)
+		}
 	}
 }
 func TestServiceClassifiesChallengeSeparatelyFromOutage(t *testing.T) {

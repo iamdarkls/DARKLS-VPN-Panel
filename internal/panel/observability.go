@@ -132,6 +132,9 @@ func recordRecoveryConfirmation(err error) bool {
 		next.Error = redact(err.Error())
 	}
 	changed := p.Confirmation.OK != next.OK || p.Confirmation.Error != next.Error
+	if !changed {
+		return false
+	}
 	p.Confirmation = next
 	if e := atomicWrite(probeStatePath, jsonBytes(p)); e != nil {
 		return false

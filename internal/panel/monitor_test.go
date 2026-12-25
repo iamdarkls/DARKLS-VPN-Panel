@@ -73,10 +73,18 @@ func TestMonitorRequiresRepeatedFailuresAndSkipsUnknownChecks(t *testing.T) {
 			t.Fatalf("cycle %d: %q %t", i, reason, structural)
 		}
 	}
+	m = Monitor{lastProbe: now.Add(-15 * time.Second)}
+	httpsChecked := false
+	m.observe(context.Background(), now, quick, good, func() error { httpsChecked = true; return nil })
+	if !httpsChecked {
+		t.Fatal("out-of-phase HTTPS schedule prevented joint confirmation")
+	}
 	m = Monitor{}
-	unknown := func(context.Context) error { return context.DeadlineExceeded }
-	if reason, _ := m.observe(context.Background(), now, unknown, good, good); reason != "" {
-		t.Fatal(reason)
+	for _, err := range []error{context.DeadlineExceeded, errDiagnosticIncomplete} {
+		unknown := func(context.Context) error { return err }
+		if reason, _ := m.observe(context.Background(), now, unknown, good, good); reason != "" {
+			t.Fatal(reason)
+		}
 	}
 	for i := 0; i < 3; i++ {
 		reason, _ := m.observe(context.Background(), now.Add(time.Duration(i)*time.Minute), quick, func() error { return errDiagnosticIncomplete }, good)

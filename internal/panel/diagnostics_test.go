@@ -1,8 +1,11 @@
 package panel
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net"
+	"strings"
 	"testing"
 )
 
@@ -51,9 +54,11 @@ func TestDiagnoseQueriesRouterDNSAndIncludesDeviceRoute(t *testing.T) {
 	}
 	var d struct {
 		Domain    string `json:"domain"`
+		UDPActive bool   `json:"udp_active"`
 		Addresses []struct {
 			IP     string `json:"ip"`
 			ViaVPN bool   `json:"via_vpn"`
+			UDP443 string `json:"udp_443"`
 		} `json:"addresses"`
 	}
 	if e = json.Unmarshal(w.Body.Bytes(), &d); e != nil {
@@ -62,7 +67,53 @@ func TestDiagnoseQueriesRouterDNSAndIncludesDeviceRoute(t *testing.T) {
 	if d.Domain != "www.youtube.com" || len(d.Addresses) == 0 || d.Addresses[0].IP != "192.0.2.5" || !d.Addresses[0].ViaVPN {
 		t.Fatal(w.Body.String())
 	}
+	if !d.UDPActive || !strings.Contains(d.Addresses[0].UDP443, "QUIC запрещён") {
+		t.Fatal(w.Body.String())
+	}
+	for _, chain := range []string{"DV_NA", "DV_NB"} {
+		if !natAddressBypass("198.51.100.20", "-A "+chain+" -d 198.51.100.20/32 -j RETURN") {
+			t.Fatal("ignored active exclusion in", chain)
+		}
+	}
 	if !routeBypass("192.168.50.1") || !natAddressBypass("198.51.100.20", "-A DV_NAT -d 198.51.100.20/32 -j RETURN") || routeBypass("192.0.2.5") {
 		t.Fatal("bypass precedence differs from router script")
+	}
+}
+
+func TestCanceledDependencyCheckDoesNotRecordOutage(t *testing.T) {
+	s, r := fixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := s.dependencies(ctx, "chatgpt")
+	if !errors.Is(err, errDiagnosticIncomplete) || len(r.calls) != 0 || len(s.serviceHistory()["events"].([]ServiceHistory)) != 0 {
+		t.Fatalf("canceled diagnostic produced a sample: %v %v", err, r.calls)
+	}
+}
+
+func TestRepairRestoresInputAndTelegramWithoutRestart(t *testing.T) {
+	s, fallback := fixture(t)
+	r := &tableRunner{fallback: fallback, chains: map[string][][]string{
+		"nat:PREROUTING": nil, "mangle:PREROUTING": nil, "filter:INPUT": nil,
+	}}
+	s.runner = r
+	if err := s.syncGroupRouting(); err != nil {
+		t.Fatal(err)
+	}
+	r.chains["filter:INPUT"] = nil
+	if err := s.checkLANHooks(); err == nil || !strings.Contains(err.Error(), "DV_IN") {
+		t.Fatal("missing INPUT hook ignored", err)
+	}
+	fallback.calls = nil
+	if err := s.repairRouting(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.checkLANHooks(); err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Join(fallback.calls, "\n")
+	if !strings.Contains(calls, "ipset add darkls_tg_next 149.154.160.0/20") ||
+		!strings.Contains(calls, "ipset swap darkls_tg_next darkls_tg") ||
+		strings.Contains(calls, "kill ") || strings.Contains(calls, "vpn.sh") {
+		t.Fatal(calls)
 	}
 }

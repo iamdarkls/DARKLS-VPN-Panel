@@ -327,23 +327,24 @@ func (s *Server) status(w http.ResponseWriter) {
 	// Keep status within the browser's timeout even if a router utility stalls.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	check := func(name string, args ...string) bool { _, e := s.runner.Run(ctx, name, args...); return e == nil }
-	nat := check("iptables", "-t", "nat", "-C", "PREROUTING", "-i", routerenv.LANInterface, "-s", routerenv.LANPrefix, "-j", "DV_NAT")
-	udp := check("iptables", "-t", "mangle", "-C", "PREROUTING", "-i", routerenv.LANInterface, "-s", routerenv.LANPrefix, "-j", "DV_UDP")
+	scoped := s.networkOperation(ctx)
+	nat := scoped.checkHook(tcpChain) == nil
+	udp := scoped.checkHook(udpChain) == nil
+	input := scoped.checkHook(inputChain) == nil
 	xray := len(s.mainXrayPIDsContext(ctx)) > 0
 	dns := pidMatches("/tmp/dnsmasq-vpn.pid", "dnsmasq-vpn.conf")
 	watch := pidMatches("/tmp/darkls-watch.pid", "/jffs/xray/watch.sh")
 	probe := readProbeState()
 	fresh := probeFresh(probe, time.Now())
 	disabled := s.disabled()
-	routes := nat && udp && xray && dns
+	routes := nat && udp && input && xray && dns
 	profile, _ := s.activeProfile()
 	respond(w, 200, map[string]any{
 		"connectivity": s.latestConnectivity(), "active_profile": profile,
 		"boot_seconds": bootSeconds(), "recovery_pending": s.pendingRecovery(),
 		"offline_recovery_available": s.offlineRecoveryAvailable(),
 		"active":                     routes && !disabled && probe.OK && fresh && recoveryVerified(probe),
-		"routes":                     routes, "disabled": disabled, "nat": nat, "udp": udp, "xray": xray,
+		"routes":                     routes, "disabled": disabled, "nat": nat, "udp": udp, "input": input, "xray": xray,
 		"dns": dns, "watch": watch, "recovery_confirmation": probe.Confirmation,
 		"monitor": readMonitorHeartbeat(s.runtimePath("monitor-heartbeat")),
 		"version": version, "probe": probe, "probe_fresh": fresh,

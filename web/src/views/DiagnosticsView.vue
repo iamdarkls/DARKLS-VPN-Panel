@@ -69,7 +69,7 @@ defineExpose({ refresh: loadDevices });
     </PanelBox>
     <PanelBox
       title="Проверить маршрут устройства"
-      description="Прогноз TCP-маршрута по DNS роутера, IP-наборам и режиму устройств. Реальный запрос с устройства не отправляется."
+      description="Прогноз для новых соединений по DNS роутера, IP-наборам и правилам. Существующие соединения телефона или ПК могут идти другим маршрутом."
     >
       <form id="diagnose-form" class="inline-form" @submit.prevent>
         <select id="diagnose-device" v-model="device" aria-label="Устройство для диагностики">
@@ -106,7 +106,8 @@ defineExpose({ refresh: loadDevices });
                   : 'Согласованы',
               ],
               ['Разрешено режимом устройств', diagnosis.device_eligible ? 'Да' : 'Нет'],
-              ['Правила роутера', diagnosis.routes_active ? 'Подключены' : 'Не подключены'],
+              ['Правила TCP', diagnosis.routes_active ? 'Подключены' : 'Не подключены'],
+              ['Правила UDP и INPUT', diagnosis.udp_active ? 'Подключены' : 'Не подключены'],
               [
                 'Группы',
                 diagnosis.groups
@@ -116,12 +117,16 @@ defineExpose({ refresh: loadDevices });
             ]"
           />
           <p v-for="a in diagnosis.addresses" :key="a.ip" class="route-result">
-            {{ a.ip }} →
+            {{ a.ip }} · TCP →
             {{
               a.via_vpn
                 ? 'По правилам должен идти через VPN'
                 : 'По проверенным правилам VPN не выбран'
             }}{{ a.reason ? ' · ' + a.reason : '' }}
+            <template v-if="a.udp_443">
+              <br />
+              UDP/443 → {{ a.udp_443 }}
+            </template>
           </p>
         </template>
       </div>

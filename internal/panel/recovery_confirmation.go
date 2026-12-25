@@ -22,15 +22,14 @@ func (s *Server) confirmRecovery(c *Connectivity, reason string) error {
 	defer cancel()
 	scoped := s.networkOperation(ctx)
 	err := confirmRepair(func() error {
+		// Clear the previous sample even if the first post-repair check fails.
+		c.Complete, c.DNSProcess, c.LocalDNS, c.TunnelDNS = false, false, false, false
+		c.Rules, c.TrafficChecked, c.TunnelHTTPS = false, false, false
 		c.Xray = len(scoped.mainXrayPIDs()) > 0
 		if !c.Xray {
 			return fmt.Errorf("процесс Xray отсутствует")
 		}
 		c.DNSProcess = pidMatches("/tmp/dnsmasq-vpn.pid", "dnsmasq-vpn.conf")
-		c.LocalDNS = false
-		c.TunnelDNS = false
-		c.Rules = false
-		c.TunnelHTTPS = false
 		if !c.DNSProcess {
 			return fmt.Errorf("процесс VPN DNS отсутствует")
 		}
@@ -52,6 +51,9 @@ func (s *Server) confirmRecovery(c *Connectivity, reason string) error {
 		c.TrafficChecked = true
 		started := time.Now()
 		e := checkVPNConnectionContext(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		recordProbe(e, time.Since(started))
 		c.TunnelHTTPS = e == nil
 		return e

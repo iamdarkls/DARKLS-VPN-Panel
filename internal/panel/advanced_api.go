@@ -95,7 +95,9 @@ func (s *Server) advancedAPI(w http.ResponseWriter, r *http.Request) bool {
 			ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
 			defer cancel()
 			d, e := s.dependencies(ctx, req.Service)
-			if e != nil {
+			if errors.Is(e, errDiagnosticIncomplete) {
+				fail(w, 504, e)
+			} else if e != nil {
 				fail(w, 400, e)
 			} else {
 				respond(w, 200, d)
@@ -262,9 +264,9 @@ func (s *Server) advancedAPI(w http.ResponseWriter, r *http.Request) bool {
 		case "auto":
 			e = s.networkOperation(r.Context()).recoverComponents("Ручная диагностика")
 		case "dns":
-			_, e = s.networkOperation(r.Context()).run("sh", filepath.Join(s.dir, "reload-dns.sh"))
+			e = s.networkOperation(r.Context()).reloadDNS()
 		case "rules":
-			e = s.networkOperation(r.Context()).syncGroupRouting()
+			e = s.networkOperation(r.Context()).repairRouting()
 		case "xray":
 			e = s.networkOperation(r.Context()).restartMainXray()
 		default:

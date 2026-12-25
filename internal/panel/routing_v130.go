@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"darkls-panel/internal/routerenv"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -15,6 +16,51 @@ import (
 )
 
 type firewallRule []string
+
+// Installation, health checks and manual diagnostics must agree on every LAN hook.
+type lanChain struct {
+	table, hook, top, a, b string
+}
+
+var (
+	tcpChain   = lanChain{"nat", "PREROUTING", "DV_NAT", "DV_NA", "DV_NB"}
+	udpChain   = lanChain{"mangle", "PREROUTING", "DV_UDP", "DV_UA", "DV_UB"}
+	inputChain = lanChain{"filter", "INPUT", "DV_IN", "DV_IA", "DV_IB"}
+	lanChains  = [...]lanChain{tcpChain, udpChain, inputChain}
+)
+
+func (v lanChain) hookArgs(op string) []string {
+	args := []string{"-t", v.table, op, v.hook}
+	if op == "-I" {
+		args = append(args, "1")
+	}
+	return append(args, "-i", routerenv.LANInterface, "-s", routerenv.LANPrefix, "-j", v.top)
+}
+
+func (s *Server) checkHook(v lanChain) error {
+	out, err := s.run("iptables", v.hookArgs("-C")...)
+	if err == nil {
+		return nil
+	}
+	if e := s.networkContext().Err(); e != nil {
+		return e
+	}
+	// A busy xtables lock does not mean the hook was removed.
+	var exit interface{ ExitCode() int }
+	if (errors.As(err, &exit) && exit.ExitCode() == 4) || strings.Contains(string(out), "xtables lock") {
+		return fmt.Errorf("%w: iptables занят (%s)", errDiagnosticIncomplete, v.top)
+	}
+	return fmt.Errorf("отсутствует подключение %s: %w", v.top, err)
+}
+
+func (s *Server) checkLANHooks() error {
+	for _, v := range lanChains {
+		if err := s.checkHook(v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func groupSet(id string) string {
 	h := sha256.Sum256([]byte(id))
@@ -93,7 +139,7 @@ func (s *Server) exclusions() []string {
 		found[r] = true
 	}
 	// Preserve existing endpoint exclusions, including after switching profiles.
-	for _, chain := range []string{"DV_NAT", "DV_NA", "DV_NB"} {
+	for _, chain := range []string{tcpChain.top, tcpChain.a, tcpChain.b} {
 		out, _ := s.run("iptables", "-t", "nat", "-S", chain)
 		for _, line := range strings.Split(string(out), "\n") {
 			f := strings.Fields(line)
@@ -230,6 +276,16 @@ func (s *Server) installBody(table, top, a, b string, rules []firewallRule) erro
 	}
 	return nil
 }
+
+type chainPolicy struct {
+	lanChain
+	rules []firewallRule
+}
+
+func policyChains(nat, udp, input []firewallRule) []chainPolicy {
+	return []chainPolicy{{tcpChain, nat}, {udpChain, udp}, {inputChain, input}}
+}
+
 func (s *Server) syncGroupRouting() error {
 	if s.disabled() {
 		return nil
@@ -258,30 +314,27 @@ func (s *Server) syncGroupRouting() error {
 		}
 	}
 	nat, udp, input := buildPolicyRules(st, s.groupRegistry(), s.exclusions())
-	for _, v := range []struct {
-		table, top, a, b, hook string
-		rules                  []firewallRule
-	}{{"nat", "DV_NAT", "DV_NA", "DV_NB", "PREROUTING", nat}, {"mangle", "DV_UDP", "DV_UA", "DV_UB", "PREROUTING", udp}, {"filter", "DV_IN", "DV_IA", "DV_IB", "INPUT", input}} {
+	for _, v := range policyChains(nat, udp, input) {
 		if e = s.installBody(v.table, v.top, v.a, v.b, v.rules); e != nil {
 			return e
 		}
-		args := []string{"-t", v.table, "-C", v.hook, "-i", routerenv.LANInterface, "-s", routerenv.LANPrefix, "-j", v.top}
-		if _, e = s.run("iptables", args...); e != nil {
-			args[2] = "-I"
-			args = append(args[:4], append([]string{"1"}, args[4:]...)...)
-			if out, e := s.run("iptables", args...); e != nil {
+		if err := s.checkHook(v.lanChain); err != nil {
+			if errors.Is(err, errDiagnosticIncomplete) {
+				return err
+			}
+			if out, e := s.run("iptables", v.hookArgs("-I")...); e != nil {
 				return fmt.Errorf("LAN-hook: %s", limited(out))
 			}
 		}
 	}
 	return atomicWrite(s.runtimePath("device-digest"), []byte(digest))
 }
-func (s *Server) expandedChain(table, top string) string {
-	out, _ := s.run("iptables", "-t", table, "-S", top)
+func (s *Server) expandedChain(v lanChain) string {
+	out, _ := s.run("iptables", "-t", v.table, "-S", v.top)
 	text := string(out)
-	for _, name := range []string{"DV_NA", "DV_NB", "DV_UA", "DV_UB", "DV_IA", "DV_IB"} {
+	for _, name := range []string{v.a, v.b} {
 		if strings.Contains(text, "-j "+name) {
-			b, _ := s.run("iptables", "-t", table, "-S", name)
+			b, _ := s.run("iptables", "-t", v.table, "-S", name)
 			text += "\n" + string(b)
 		}
 	}

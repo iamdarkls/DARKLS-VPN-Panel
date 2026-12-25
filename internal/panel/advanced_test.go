@@ -187,6 +187,7 @@ func TestHistoryIsBoundedAndKeepsOutageDuration(t *testing.T) {
 	}
 	p := s.runtimePath("service-history.jsonl")
 	atomicWrite(p, []byte(strings.Repeat("{}\n", 100000)))
+	atomicWrite(s.runtimePath("service-current.json"), []byte("null"))
 	s.recordService("chatgpt", ServiceResult{State: "challenge"})
 	st, _ := os.Stat(p)
 	if st.Size() > 257<<10 {

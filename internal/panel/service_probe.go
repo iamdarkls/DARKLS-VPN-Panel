@@ -48,13 +48,23 @@ func classifyServiceResponse(domain string, resp *http.Response, err error) Serv
 	return r
 }
 func checkService(ctx context.Context, domain string) ServiceResult {
+	_, result := probeServiceHost(ctx, domain, 5*time.Second)
+	return result
+}
+
+// DNS and the HTTPS probe describe a single sample. Dependency reports reuse
+// both the addresses and this result instead of probing the same host again.
+func probeServiceHost(ctx context.Context, domain string, dnsBudget time.Duration) ([]net.IP, ServiceResult) {
 	started := time.Now()
-	finish := func(r ServiceResult) ServiceResult { r.DurationMS = time.Since(started).Milliseconds(); return r }
-	dnsCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	_, e := lookupRouterDNS(dnsCtx, routerenv.HelperDNS, domain)
+	dnsCtx, cancel := context.WithTimeout(ctx, dnsBudget)
+	ips, err := lookupRouterDNS(dnsCtx, routerenv.HelperDNS, domain)
 	cancel()
-	if e != nil {
-		return finish(ServiceResult{Domain: domain, State: "dns_error", Message: "DNS роутера: " + redact(e.Error())})
+	if err != nil || len(ips) == 0 {
+		message := "Нет IPv4-ответа"
+		if err != nil {
+			message = "DNS роутера: " + redact(err.Error())
+		}
+		return nil, ServiceResult{Domain: domain, State: "dns_error", Message: message, DurationMS: time.Since(started).Milliseconds()}
 	}
 	roots := sharedRoots()
 	proxy, _ := url.Parse("socks5h://" + routerenv.SOCKSAddress)
@@ -66,7 +76,9 @@ func checkService(ctx context.Context, domain string) ServiceResult {
 	if resp != nil {
 		defer resp.Body.Close()
 	}
-	return finish(classifyServiceResponse(domain, resp, e))
+	result := classifyServiceResponse(domain, resp, e)
+	result.DurationMS = time.Since(started).Milliseconds()
+	return ips, result
 }
 func (s *Server) serviceProbe(w http.ResponseWriter, r *http.Request) {
 	releaseDiagnostic, err := s.diagnostics.manual(r.Context(), "проверка доступности сервиса")
@@ -94,6 +106,9 @@ func (s *Server) serviceProbe(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	result := checkService(ctx, domain)
+	if r.Context().Err() != nil {
+		return
+	}
 	s.recordService(req.Service, result)
 	appendEvent("service_probe", domain+": "+result.State)
 	respond(w, 200, result)

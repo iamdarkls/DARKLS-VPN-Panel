@@ -302,9 +302,9 @@ func (s *Server) recoverComponentsWithin(reason string) error {
 	}
 	if repairDNS {
 		s.captureRecovery(c, "Восстановление DNS helper: "+reason)
-		if out, e := s.run("sh", filepath.Join(s.dir, "reload-dns.sh")); e != nil {
-			c.Errors["local_dns"] = s.scrub(string(out))
-			return errors.New("не удалось восстановить DNS helper")
+		if e := s.reloadDNS(); e != nil {
+			c.Errors["local_dns"] = s.scrub(e.Error())
+			return e
 		}
 		c.Actions = append(c.Actions, "Перезапущен только DNS helper")
 	}
@@ -315,7 +315,7 @@ func (s *Server) recoverComponentsWithin(reason string) error {
 			return e
 		}
 		s.captureRecovery(c, "Восстановление правил: "+reason)
-		if e = s.syncGroupRouting(); e != nil {
+		if e = s.repairRouting(); e != nil {
 			c.Errors["rules"] = s.scrub(e.Error())
 			return e
 		}
@@ -431,10 +431,8 @@ func (s *Server) checkRoutingOnly() error {
 	return err
 }
 func (s *Server) checkRoutingWithin() error {
-	for _, v := range []struct{ table, hook, chain string }{{"nat", "PREROUTING", "DV_NAT"}, {"mangle", "PREROUTING", "DV_UDP"}, {"filter", "INPUT", "DV_IN"}} {
-		if _, e := s.run("iptables", "-t", v.table, "-C", v.hook, "-i", routerenv.LANInterface, "-s", routerenv.LANPrefix, "-j", v.chain); e != nil {
-			return fmt.Errorf("отсутствует подключение %s", v.chain)
-		}
+	if err := s.checkLANHooks(); err != nil {
+		return err
 	}
 	rules, _ := s.run("ip", "rule", "show")
 	if !strings.Contains(string(rules), "fwmark "+routerenv.Mark+" lookup "+routerenv.RouteTable) {
@@ -449,22 +447,17 @@ func (s *Server) checkRoutingWithin() error {
 		return e
 	}
 	nat, udp, input := buildPolicyRules(st, s.groupRegistry(), s.exclusions())
-	for _, v := range []struct {
-		table, top string
-		want       []firewallRule
-	}{{"nat", "DV_NAT", nat}, {"mangle", "DV_UDP", udp}, {"filter", "DV_IN", input}} {
-
+	for _, v := range policyChains(nat, udp, input) {
 		listing, _ := s.run("iptables", "-t", v.table, "-S", v.top)
 		body := ""
 		topRules := []string{}
-		allowed := map[string]bool{"DV_NA": true, "DV_NB": true, "DV_UA": true, "DV_UB": true, "DV_IA": true, "DV_IB": true}
 		for _, line := range strings.Split(string(listing), "\n") {
 			if !strings.HasPrefix(line, "-A "+v.top+" ") {
 				continue
 			}
 			topRules = append(topRules, line)
 			f := strings.Fields(line)
-			if len(f) == 4 && f[2] == "-j" && allowed[f[3]] {
+			if len(f) == 4 && f[2] == "-j" && (f[3] == v.a || f[3] == v.b) {
 				body = f[3]
 			}
 		}
@@ -475,12 +468,12 @@ func (s *Server) checkRoutingWithin() error {
 			return fmt.Errorf("неверный порядок входа %s", v.top)
 		}
 		if len(topRules) == 2 {
-			if v.top == "DV_IN" || st.Policy.Mode == "all" || canonicalRule(topRules[0]) != canonicalRule(strings.Join(v.want[0], " ")) {
+			if v.lanChain == inputChain || st.Policy.Mode == "all" || canonicalRule(topRules[0]) != canonicalRule(strings.Join(v.rules[0], " ")) {
 				return fmt.Errorf("лишнее правило входа %s", v.top)
 			}
 		}
 		listing, _ = s.run("iptables", "-t", v.table, "-S", body)
-		if !orderedPolicyMatches(string(listing), body, v.want) {
+		if !orderedPolicyMatches(string(listing), body, v.rules) {
 			return fmt.Errorf("неполные правила или неверный порядок %s", v.top)
 		}
 

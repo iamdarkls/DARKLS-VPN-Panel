@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-var version = "2.4.1"
+var version = "2.4.2"
 
 func tuneRuntime() {
 	// The local control panel has little parallel work. Bound Go's memory target
@@ -136,7 +136,7 @@ func Run() {
 		return
 	}
 	if *syncGroups {
-		if e := s.syncGroupRouting(); e != nil {
+		if e := s.repairRouting(); e != nil {
 			log.Fatal(e)
 		}
 		return

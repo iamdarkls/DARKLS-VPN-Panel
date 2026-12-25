@@ -56,12 +56,14 @@ export function useDiagnostics() {
       })) || []
   );
   async function diagnose() {
+    diagnosis.value = undefined;
     diagnosis.value = await api<Diagnosis>('diagnose', 'POST', {
       domain: domain.value,
       device_mac: device.value,
     });
   }
   async function probeService() {
+    serviceResult.value = undefined;
     serviceResult.value = await api<ServiceResult>('service-probe', 'POST', {
       service: service.value,
     });
@@ -71,9 +73,11 @@ export function useDiagnostics() {
     await refreshStatus();
   }
   async function checkConnectivity() {
+    connectivity.value = undefined;
     connectivity.value = await api<Connectivity>('connectivity', 'POST', {});
   }
   async function checkDependencies() {
+    dependencies.value = undefined;
     dependencies.value = await api<Dependencies>('dependencies', 'POST', {
       service: dependencyService.value,
     });

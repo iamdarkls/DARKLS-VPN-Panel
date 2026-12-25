@@ -153,6 +153,7 @@ const checks = computed(() => {
     ['dns', 'DNS'],
     ['nat', 'TCP'],
     ['udp', 'UDP'],
+    ['input', 'INPUT'],
     ['watch', 'Автоконтроль'],
   ]
     .map(([key, label]) => ({ label, ok: !!s[key as keyof typeof s] }))

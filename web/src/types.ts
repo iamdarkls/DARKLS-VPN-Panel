@@ -59,6 +59,7 @@ export interface Status {
   routes?: boolean;
   nat?: boolean;
   udp?: boolean;
+  input?: boolean;
   xray?: boolean;
   dns?: boolean;
   watch?: boolean;
@@ -236,8 +237,9 @@ export interface Diagnosis {
   policy_mismatch: boolean;
   device_eligible: boolean;
   routes_active: boolean;
+  udp_active?: boolean;
   groups: Group[];
-  addresses: { ip: string; via_vpn: boolean; reason?: string }[];
+  addresses: { ip: string; via_vpn: boolean; udp_443?: string; reason?: string }[];
 }
 
 export interface ApplyProgress {

@@ -3,7 +3,6 @@ package panel
 import (
 	"context"
 	"crypto/sha256"
-	"darkls-panel/internal/routerenv"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -31,21 +30,23 @@ func (s *Server) recordService(id string, r ServiceResult) {
 	defer s.historyMu.Unlock()
 	p := s.runtimePath("service-current.json")
 	all := map[string]ServiceHistory{}
-	_ = readJSON(p, &all)
+	if err := readJSON(p, &all); err != nil || all == nil {
+		all = map[string]ServiceHistory{}
+	}
 	old := all[id]
 	now := time.Now().Unix()
 	entry := ServiceHistory{Service: id, At: now, State: r.State, Since: old.Since, MS: r.DurationMS}
 	probe := readProbeState()
-	if probeFresh(probe, time.Unix(now, 0)) {
+	if probeFresh(probe, time.Unix(now, 0)) && recoveryVerified(probe) {
 		entry.TunnelOK = boolRef(probe.OK)
 	}
-	if old.State != r.State {
+	if old.State != r.State || old.Since <= 0 || old.Since > now {
 		entry.Previous = old.State
-		if old.Since > 0 {
+		if old.Since > 0 && old.Since <= now {
 			entry.Duration = now - old.Since
 		}
 		entry.Since = now
-		if old.State != "" {
+		if old.State != "" && old.State != r.State {
 			appendEvent("service_change", id+": "+old.State+" → "+r.State)
 		}
 	}
@@ -69,7 +70,6 @@ func (s *Server) serviceHistory() map[string]any {
 	_ = readJSON(s.runtimePath("service-current.json"), &cur)
 	b, _ := os.ReadFile(s.runtimePath("service-history.jsonl"))
 	events := []ServiceHistory{}
-	// jsonBytes writes multiline objects; Decoder handles adjacent JSON values.
 	for _, line := range strings.Split(string(b), "\n") {
 		var e ServiceHistory
 		if json.Unmarshal([]byte(line), &e) == nil && e.At >= time.Now().Add(-48*time.Hour).Unix() {
@@ -129,8 +129,15 @@ func (s *Server) dependencies(ctx context.Context, id string) (map[string]any, e
 	if len(hosts) == 0 || primary == "" {
 		return nil, errors.New("выберите существующий сервис с доменами")
 	}
+	if s.disabled() {
+		return nil, errors.New("VPN выключен")
+	}
+	var result ServiceResult
 	rows := []map[string]any{}
 	for _, host := range hosts {
+		if ctx.Err() != nil {
+			return nil, errDiagnosticIncomplete
+		}
 		matches := []string{}
 		for _, g := range st.Groups {
 			if g.active(time.Now().Unix()) {
@@ -142,30 +149,30 @@ func (s *Server) dependencies(ctx context.Context, id string) (map[string]any, e
 				}
 			}
 		}
-		dnsCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		ips, e := lookupRouterDNS(dnsCtx, routerenv.HelperDNS, host)
+		probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		ips, https := probeServiceHost(probeCtx, host, 3*time.Second)
 		cancel()
+		if host == primary {
+			result = https
+		}
 		addresses := []string{}
 		inSet := false
 		for _, ip := range ips {
 			addresses = append(addresses, ip.String())
-			if _, x := s.run("ipset", "test", "darkls_vpn", ip.String()); x == nil {
-				inSet = true
+			if !inSet {
+				_, err := s.runner.Run(ctx, "ipset", "test", "darkls_vpn", ip.String())
+				inSet = err == nil
 			}
 		}
 		state := "DNS ответил"
-		if e != nil {
-			state = "Нет IPv4-ответа: " + s.scrub(e.Error())
-		}
-		https := ServiceResult{State: "not_checked", Message: "HTTPS не проверен: нет IPv4-адреса"}
-		if len(ips) > 0 {
-			probeCtx, probeCancel := context.WithTimeout(ctx, 12*time.Second)
-			https = checkService(probeCtx, host)
-			probeCancel()
+		if https.State == "dns_error" {
+			state = s.scrub(https.Message)
 		}
 		rows = append(rows, map[string]any{"https": https, "domain": host, "groups": matches, "addresses": addresses, "in_vpn_set": inSet, "dns": state, "configured": len(matches) > 0})
 	}
-	result := checkService(ctx, primary)
+	if ctx.Err() != nil || result.Domain == "" {
+		return nil, errDiagnosticIncomplete
+	}
 	s.recordService(id, result)
 	return map[string]any{"service": id, "rows": rows, "https": result, "note": "Проверка с роутера. Корневой CDN-домен может не иметь A-записи — это не доказательство сбоя. Для дополнительных и пользовательских групп проверяются до 6 адресов. Список зависимостей ограничен известными доменами; фактический запрос браузера может использовать другой хост."}, nil
 }
@@ -339,8 +346,8 @@ func (s *Server) reportWithin() []byte {
 	}
 	v, _ := s.run(filepath.Join(s.root, "xray"), "version")
 	rules := map[string]string{}
-	for _, x := range [][2]string{{"nat", "DV_NAT"}, {"mangle", "DV_UDP"}, {"filter", "DV_IN"}} {
-		rules[x[1]] = s.expandedChain(x[0], x[1])
+	for _, chain := range lanChains {
+		rules[chain.top] = s.expandedChain(chain)
 	}
 	out := map[string]any{"activity": s.activity(), "format": 1, "panel_version": version, "xray_version": string(v), "created_at": time.Now().UTC(), "connectivity": c, "probe": readProbeState(), "metrics": s.metrics(), "profile": s.profileStatus(), "transport": map[string]string{"protocol": protocol, "network": network}, "rules": rules, "services": s.serviceHistory(), "events": readEvents(), "logs": map[string]string{"watch": tailLog("/tmp/darkls-watch.log"), "xray": errorLines(tailLog("/tmp/xray.log")), "dns": errorLines(tailLog("/tmp/dnsmasq-vpn.log"))}, "privacy": "Конфиг, пароли, VPN-ключи и cookies не включены. IP/MAC псевдонимизированы. Список посещённых сайтов не выгружается; выбранные проверки сервисов остаются."}
 	out["last_recovery"] = recovery

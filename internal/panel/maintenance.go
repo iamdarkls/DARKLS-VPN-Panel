@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -71,50 +70,6 @@ func lookupRouterDNS(ctx context.Context, address, domain string) ([]net.IP, err
 	return resolver.LookupIP(ctx, "ip4", domain)
 }
 
-// Inspect the contents, not just the presence, of the transparent proxy chains.
-func validateRouterRules(nat, udp, input string) error {
-	required := []struct {
-		text  string
-		parts []string
-	}{
-		{nat, []string{"-p udp ", "--dport 53 ", "-j REDIRECT ", "--to-ports " + routerenv.DNSPort}},
-		{nat, []string{"-p tcp ", "--dport 53 ", "-j REDIRECT ", "--to-ports " + routerenv.DNSPort}},
-		{udp, []string{"-p udp ", "--dport 53 ", "-j RETURN"}},
-		{input, []string{"-p udp ", "--dport 443 ", "--match-set darkls_yt dst ", "-j REJECT ", "--reject-with icmp-port-unreachable"}},
-		{input, []string{"-p udp ", "--mark " + routerenv.Mark + " ", "-j ACCEPT"}},
-		{input, []string{"-p udp ", "--dport " + routerenv.DNSPort + " ", "-j ACCEPT"}},
-		{input, []string{"-p tcp ", "--dports " + routerenv.AcceptedTCPPorts + " ", "-j ACCEPT"}},
-	}
-	for _, set := range []string{"darkls_vpn", "darkls_tg"} {
-		required = append(required, struct {
-			text  string
-			parts []string
-		}{nat, []string{"-p tcp ", "--match-set " + set + " dst ", "-j REDIRECT ", "--to-ports " + routerenv.TCPPort}}, struct {
-			text  string
-			parts []string
-		}{udp, []string{"-p udp ", "--match-set " + set + " dst ", "-j TPROXY ", "--on-port " + routerenv.UDPPort, "--on-ip 127.0.0.1", "--tproxy-mark " + routerenv.Mark}})
-	}
-	for _, r := range required {
-		found := false
-		for _, line := range strings.Split(r.text, "\n") {
-			match := true
-			for _, part := range r.parts {
-				if !strings.Contains(line+" ", part) {
-					match = false
-					break
-				}
-			}
-			if match {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return fmt.Errorf("missing VPN rule: %s", strings.Join(r.parts, " "))
-		}
-	}
-	return nil
-}
 func (s *Server) checkRouter() error {
 	ctx, cancel := context.WithTimeout(s.networkContext(), 20*time.Second)
 	defer cancel()

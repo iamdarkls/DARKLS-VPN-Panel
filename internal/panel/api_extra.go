@@ -59,10 +59,7 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 	if s.disabled() {
 		dnsAddress = routerenv.StockDNS
 	}
-	resolver := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, dnsAddress)
-	}}
-	ips, e := resolver.LookupIP(ctx, "ip4", domain)
+	ips, e := lookupRouterDNS(ctx, dnsAddress, domain)
 	if e != nil {
 		fail(w, 502, fmt.Errorf("DNS роутера не ответил: %v", e))
 		return
@@ -89,17 +86,22 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 			eligible = !eligible
 		}
 	}
-	_, hookErr := s.run("iptables", "-t", "nat", "-C", "PREROUTING", "-i", routerenv.LANInterface, "-s", routerenv.LANPrefix, "-j", "DV_NAT")
-	natRules := []byte(s.expandedChain("nat", "DV_NAT"))
-	routesActive := hookErr == nil
+	scoped := s.networkOperation(ctx)
+	routesActive := scoped.checkHook(tcpChain) == nil
+	udpActive := scoped.checkHook(udpChain) == nil && scoped.checkHook(inputChain) == nil
+	natRules := scoped.expandedChain(tcpChain)
+	disabled := s.disabled()
 	rows := []map[string]any{}
 	reg := s.groupRegistry()
 	for _, ip := range ips {
-		if len(rows) == 16 {
+		if len(rows) == 16 || ctx.Err() != nil {
 			break
 		}
 		cache := map[string]bool{}
 		contains := func(set string) bool {
+			if ctx.Err() != nil {
+				return false
+			}
 			if v, ok := cache[set]; ok {
 				return v
 			}
@@ -108,21 +110,31 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 			return err == nil
 		}
 		matched, reason := routeGroupDecision(st, reg, contains)
-		bypass := natAddressBypass(ip.String(), string(natRules))
-		if bypass {
+		bypass := natAddressBypass(ip.String(), natRules)
+		routed := matched && eligible && !bypass && !disabled
+		udp443 := "По правилам VPN не выбран"
+		if routed {
+			switch {
+			case !udpActive:
+				udp443 = "Не подключены правила UDP или INPUT"
+			case quicRejected(st, contains):
+				udp443 = "QUIC запрещён, ожидается переход на TCP"
+			default:
+				udp443 = "По правилам через VPN"
+			}
+		}
+		switch {
+		case disabled:
+			reason = "VPN выключен"
+		case !routesActive:
+			reason = "Цепочка TCP не подключена"
+		case !eligible:
+			reason = "Устройство исключено режимом устройств"
+		case bypass:
 			reason = "Адрес исключён из перехвата"
 		}
-		if !eligible {
-			reason = "Устройство исключено режимом устройств"
-		}
-		if !routesActive {
-			reason = "Цепочка маршрутов не подключена"
-		}
-		if s.disabled() {
-			reason = "VPN выключен"
-		}
 		rows = append(rows, map[string]any{"ip": ip.String(), "in_vpn_set": matched,
-			"via_vpn": matched && eligible && routesActive && !bypass && !s.disabled(), "bypass": bypass, "reason": reason})
+			"via_vpn": routed && routesActive, "udp_443": udp443, "bypass": bypass, "reason": reason})
 	}
 	if ctx.Err() != nil {
 		fail(w, 504, errors.New("проверка маршрутов превысила 10 секунд; результат неполный"))
@@ -133,7 +145,12 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 		expected = devicePolicyEligible(st.Policy, selected.MAC)
 	}
 	appendEvent("diagnostic", "Проверен домен "+domain)
-	respond(w, 200, map[string]any{"device": selected, "configured_eligible": expected, "policy_mismatch": expected != eligible, "domain": domain, "groups": matches, "addresses": rows, "client_ip": client, "device_eligible": eligible, "policy_mode": st.Policy.Mode, "disabled": s.disabled(), "routes_active": routesActive})
+	respond(w, 200, map[string]any{
+		"device": selected, "configured_eligible": expected, "policy_mismatch": expected != eligible,
+		"domain": domain, "groups": matches, "addresses": rows, "client_ip": client,
+		"device_eligible": eligible, "policy_mode": st.Policy.Mode, "disabled": disabled,
+		"routes_active": routesActive, "udp_active": udpActive,
+	})
 }
 func (s *Server) extraAPI(w http.ResponseWriter, r *http.Request) bool {
 	method := func(want string) bool {
@@ -189,7 +206,10 @@ func (s *Server) extraAPI(w http.ResponseWriter, r *http.Request) bool {
 			}
 			defer releaseDiagnostic()
 			start := time.Now()
-			e := checkVPNConnection()
+			e := checkVPNConnectionContext(r.Context())
+			if r.Context().Err() != nil {
+				return true
+			}
 			recordProbe(e, time.Since(start))
 			respond(w, 200, readProbeState())
 		}
@@ -222,7 +242,7 @@ func routeBypass(ip string) bool {
 	if e != nil {
 		return true
 	}
-	for _, raw := range []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4"} {
+	for _, raw := range privateRanges {
 		if netip.MustParsePrefix(raw).Contains(a) {
 			return true
 		}
@@ -242,11 +262,22 @@ func natAddressBypass(ip, rules string) bool {
 	}
 	for _, line := range strings.Split(rules, "\n") {
 		f := strings.Fields(line)
-		if len(f) != 6 || f[0] != "-A" || f[1] != "DV_NAT" || f[2] != "-d" || f[4] != "-j" || f[5] != "RETURN" {
+		if len(f) != 6 || f[0] != "-A" || (f[1] != tcpChain.top && f[1] != tcpChain.a && f[1] != tcpChain.b) || f[2] != "-d" || f[4] != "-j" || f[5] != "RETURN" {
 			continue
 		}
 		p, e := netip.ParsePrefix(f[3])
 		if e == nil && p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// A shared CDN address can be blocked by another active group's UDP rule.
+func quicRejected(st State, contains func(string) bool) bool {
+	now := time.Now().Unix()
+	for _, g := range st.Groups {
+		if g.active(now) && g.quicBlocked(now) && (contains(groupSet(g.ID)) || (g.ID == "youtube" && contains("darkls_yt"))) {
 			return true
 		}
 	}
@@ -267,15 +298,17 @@ func routeGroupDecision(st State, reg map[string]string, contains func(string) b
 			return true, "Активная группа: " + g.Name
 		}
 	}
+	// Inactive groups only override the legacy union. Avoid dozens of
+	// ipset subprocesses per direct address when it is outside that union.
+	if !contains("darkls_vpn") {
+		return false, "Адрес отсутствует в активных VPN-наборах"
+	}
 	for id, set := range reg {
 		if !active[id] && contains(set) {
 			return false, "Адрес выключенной или удалённой группы"
 		}
 	}
-	if contains("darkls_vpn") {
-		return true, "Адрес сохранён в общем VPN-наборе"
-	}
-	return false, "Адрес отсутствует в активных VPN-наборах"
+	return true, "Адрес сохранён в общем VPN-наборе"
 }
 func devicePolicyEligible(p DevicePolicy, mac string) bool {
 	member := false
