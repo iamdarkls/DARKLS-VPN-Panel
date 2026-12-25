@@ -90,6 +90,21 @@ func TestDHCPAndARPOwnership(t *testing.T) {
 		}
 	}
 }
+func TestCurrentDHCPLeaseWinsOverOldARPForSameDevice(t *testing.T) {
+	const mac = "02:11:22:33:44:55"
+	lease := "2147483647 " + mac + " 192.168.50.21 Phone *\n"
+	oldARP := "192.168.50.20 0x1 0x2 " + mac + " * br0\n"
+	otherARP := "192.168.50.21 0x1 0x2 02:11:22:33:44:66 * br0\n"
+	if got := parseLANDevices(lease, oldARP); len(got) != 1 || got[0].IP != "192.168.50.21" {
+		t.Fatalf("different ARP address displaced active lease: %+v", got)
+	}
+	for _, d := range parseLANDevices(lease, oldARP+otherARP) {
+		if d.MAC == mac && d.IP != "192.168.50.20" {
+			t.Fatalf("ARP reassignment was ignored: %+v", d)
+		}
+	}
+}
+
 func TestDevicePolicyRulesAndRollbackCleanup(t *testing.T) {
 	s, r := fixture(t)
 	st, _ := s.state()

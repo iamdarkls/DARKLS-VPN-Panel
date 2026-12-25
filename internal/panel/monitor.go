@@ -129,7 +129,7 @@ func (m *Monitor) tick(parent context.Context) {
 	if ctx.Err() == nil && routerVerified && httpsVerified && recordRecoveryConfirmation(nil) {
 		appendEvent("recovery_confirmed", "DNS, правила и HTTPS снова подтверждены автоконтролем")
 	}
-	interrupted := background.Err() != nil
+	interrupted := ctx.Err() != nil
 	cancel()
 	releaseDiagnostic()
 	cooldown := 180 * time.Second

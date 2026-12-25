@@ -1,11 +1,55 @@
 package panel
 
 import (
+	"context"
+	"darkls-panel/internal/routerenv"
 	"errors"
 	"os"
 	"strings"
 	"testing"
 )
+
+func TestDNSHelperRecoveryChecksItsUpstream(t *testing.T) {
+	broken := errors.New("DNS timed out")
+	for _, tc := range []struct {
+		name        string
+		running     bool
+		helper      error
+		upstream    error
+		want        bool
+		wantQueries int
+	}{
+		{"missing process", false, nil, nil, true, 0},
+		{"healthy helper", true, nil, nil, false, 1},
+		{"helper failed, stock DNS works", true, broken, nil, true, 4},
+		{"stock DNS is also down", true, broken, broken, false, 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			queries := 0
+			got, err := dnsHelperNeedsRepair(context.Background(), tc.running, func(addr string) error {
+				queries++
+				if addr == routerenv.StockDNS {
+					return tc.upstream
+				}
+				return tc.helper
+			}, func() {})
+			if err != nil || got != tc.want || queries != tc.wantQueries {
+				t.Fatalf("repair=%t error=%v queries=%d", got, err, queries)
+			}
+		})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	got, err := dnsHelperNeedsRepair(ctx, true, func(addr string) error {
+		if addr == routerenv.StockDNS {
+			cancel()
+			return nil
+		}
+		return broken
+	}, func() {})
+	if got || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled recovery accepted: %t %v", got, err)
+	}
+}
 
 func TestDNSRecoveryRequiresPersistentFailureAndWorkingHTTPS(t *testing.T) {
 	failed := errors.New("DNS timed out")

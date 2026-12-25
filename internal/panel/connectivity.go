@@ -59,12 +59,23 @@ func (s *Server) mainXrayPIDsContext(ctx context.Context) []string {
 	}
 	return out
 }
-func (s *Server) startMainXray() error {
+func (s *Server) validateMainXray() error {
 	cfg := filepath.Join(s.root, "config-vpn.json")
 	bin := filepath.Join(s.root, "xray")
 	if out, e := s.run(bin, "run", "-test", "-config", cfg); e != nil {
 		return fmt.Errorf("конфиг Xray не прошёл проверку: %s", s.scrub(string(out)))
 	}
+	return nil
+}
+
+func (s *Server) startMainXray() error {
+	if err := s.validateMainXray(); err != nil {
+		return err
+	}
+	return s.launchMainXray()
+}
+
+func (s *Server) launchMainXray() error {
 	if len(s.mainXrayPIDs()) > 0 {
 		return nil
 	}
@@ -73,7 +84,7 @@ func (s *Server) startMainXray() error {
 		return e
 	}
 	defer logFile.Close()
-	cmd := exec.Command(bin, "run", "-config", cfg)
+	cmd := exec.Command(filepath.Join(s.root, "xray"), "run", "-config", filepath.Join(s.root, "config-vpn.json"))
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -90,6 +101,20 @@ func (s *Server) startMainXray() error {
 	return nil
 }
 func (s *Server) restartMainXray() error {
+	if err := s.validateMainXray(); err != nil {
+		return err
+	}
+	if err := s.networkContext().Err(); err != nil {
+		return err
+	}
+	// Once the first stop signal is sent, finish the restart even if the
+	// diagnostic budget expires or the manual request disconnects.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.networkContext()), 15*time.Second)
+	defer cancel()
+	return s.networkOperation(ctx).replaceMainXray()
+}
+
+func (s *Server) replaceMainXray() error {
 	for _, p := range s.mainXrayPIDs() {
 		_, _ = s.run("kill", p)
 	}
@@ -101,7 +126,7 @@ func (s *Server) restartMainXray() error {
 	if len(s.mainXrayPIDs()) > 0 {
 		return errors.New("Xray не остановился")
 	}
-	return s.startMainXray()
+	return s.launchMainXray()
 }
 func transportClient(proxyAddress string) *http.Client {
 	roots := sharedRoots()
@@ -133,8 +158,9 @@ func testDNS(address string) error {
 func testDNSContext(parent context.Context, address string) error {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	_, e := lookupRouterDNS(ctx, address, token()[:12]+".example.com")
-	if de, ok := e.(*net.DNSError); ok && de.IsNotFound {
+	_, e := lookupRouterDNS(ctx, address, token()[:12]+".example.com.")
+	var de *net.DNSError
+	if errors.As(e, &de) && de.IsNotFound {
 		return nil
 	}
 	return e
@@ -266,7 +292,15 @@ func (s *Server) recoverComponentsWithin(reason string) error {
 		c.Actions = append(c.Actions, "Запущен Xray")
 	}
 	c.Xray = true
-	if !pidMatches("/tmp/dnsmasq-vpn.pid", "dnsmasq-vpn.conf") || dnsFailureConfirmed(func() error { return testDNSContext(s.networkContext(), routerenv.HelperDNS) }, func() { _ = waitContext(s.networkContext(), 2*time.Second) }) {
+	ctx := s.networkContext()
+	dnsRunning := pidMatches("/tmp/dnsmasq-vpn.pid", "dnsmasq-vpn.conf")
+	repairDNS, err := dnsHelperNeedsRepair(ctx, dnsRunning, func(addr string) error {
+		return testDNSContext(ctx, addr)
+	}, func() { _ = waitContext(ctx, 2*time.Second) })
+	if err != nil {
+		return err
+	}
+	if repairDNS {
 		s.captureRecovery(c, "Восстановление DNS helper: "+reason)
 		if out, e := s.run("sh", filepath.Join(s.dir, "reload-dns.sh")); e != nil {
 			c.Errors["local_dns"] = s.scrub(string(out))
@@ -275,8 +309,11 @@ func (s *Server) recoverComponentsWithin(reason string) error {
 		c.Actions = append(c.Actions, "Перезапущен только DNS helper")
 	}
 	c.DNSProcess = true
-	c.LocalDNS = true
 	if e := s.checkRoutingOnly(); e != nil {
+		if errors.Is(e, errDiagnosticIncomplete) {
+			c.Errors["incomplete"] = e.Error()
+			return e
+		}
 		s.captureRecovery(c, "Восстановление правил: "+reason)
 		if e = s.syncGroupRouting(); e != nil {
 			c.Errors["rules"] = s.scrub(e.Error())

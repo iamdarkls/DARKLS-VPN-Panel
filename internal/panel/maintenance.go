@@ -130,15 +130,7 @@ func (s *Server) checkRouterWithin() error {
 	}
 	// Random names avoid a stale positive DNS-cache entry hiding a dead upstream.
 	for _, address := range []string{routerenv.TunnelDNS, routerenv.HelperDNS} {
-		// Each inlet gets its own budget; the second must not inherit a
-		// nearly expired deadline from a slow response on the first.
-		ctx, cancel := context.WithTimeout(s.networkContext(), 5*time.Second)
-		_, e := lookupRouterDNS(ctx, address, token()[:12]+".example.com")
-		cancel()
-		if de, ok := e.(*net.DNSError); ok && de.IsNotFound {
-			continue
-		}
-		if e != nil {
+		if e := testDNSContext(s.networkContext(), address); e != nil {
 			return fmt.Errorf("VPN DNS %s: %w", address, e)
 		}
 	}

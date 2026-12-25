@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +16,27 @@ type blockingRunner struct{}
 func (blockingRunner) Run(ctx context.Context, _ string, _ ...string) ([]byte, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
+}
+
+type invalidRestartConfigRunner struct {
+	t    *testing.T
+	root string
+}
+
+func (r invalidRestartConfigRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	r.t.Helper()
+	if name != filepath.Join(r.root, "xray") || strings.Join(args, " ") != "run -test -config "+filepath.Join(r.root, "config-vpn.json") {
+		r.t.Fatalf("unexpected command before config validation: %s %v", name, args)
+	}
+	return []byte("invalid configuration"), errors.New("validation failed")
+}
+
+func TestXrayRestartValidatesConfigBeforeStoppingProcess(t *testing.T) {
+	s, _ := fixture(t)
+	s.runner = invalidRestartConfigRunner{t: t, root: s.root}
+	if err := s.restartMainXray(); err == nil || !strings.Contains(err.Error(), "invalid configuration") {
+		t.Fatal(err)
+	}
 }
 
 func TestWholeDiagnosticSharesCancellationBudget(t *testing.T) {

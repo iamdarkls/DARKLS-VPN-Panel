@@ -57,7 +57,7 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	dnsAddress := routerenv.HelperDNS
 	if s.disabled() {
-		dnsAddress = "127.0.0.1:53"
+		dnsAddress = routerenv.StockDNS
 	}
 	resolver := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, dnsAddress)

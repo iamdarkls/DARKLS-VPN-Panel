@@ -417,7 +417,7 @@ func subscriptionDue(result subscriptionResult, now time.Time) bool {
 }
 
 func (s *Server) subscriptionTick(ctx context.Context) {
-	if time.Now().Year() < 2025 || updateBusy() || s.pendingRecovery() || !s.subscriptionMu.TryLock() {
+	if time.Now().Year() < 2025 || s.disabled() || updateBusy() || s.pendingRecovery() || !s.subscriptionMu.TryLock() {
 		return
 	}
 	defer s.subscriptionMu.Unlock()

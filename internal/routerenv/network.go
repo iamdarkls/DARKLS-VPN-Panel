@@ -11,6 +11,7 @@ const (
 	TunnelDNSPort    = "1053"
 	TunnelDNS        = "127.0.0.1:" + TunnelDNSPort
 	HelperDNS        = "127.0.0.1:10535"
+	StockDNS         = "127.0.0.1:53"
 	DNSPort          = "10535"
 	TCPPort          = "12345"
 	UDPPort          = "12346"

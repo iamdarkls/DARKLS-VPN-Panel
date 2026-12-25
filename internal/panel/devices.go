@@ -76,6 +76,7 @@ func validLANIP(ip string) bool {
 }
 func parseLANDevices(leases, arp string) []LANDevice {
 	byMAC := map[string]LANDevice{}
+	now := time.Now().Unix()
 	for _, line := range strings.Split(leases, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 4 || !validLANIP(f[2]) {
@@ -97,11 +98,13 @@ func parseLANDevices(leases, arp string) []LANDevice {
 			continue
 		}
 		ip := f[2]
-		if expiry > 0 && expiry < time.Now().Unix() {
+		if expiry > 0 && expiry <= now {
 			ip = ""
 		}
 		byMAC[mac] = LANDevice{MAC: mac, IP: ip, Name: name}
 	}
+	arpOwners := map[string]string{}
+	arpByMAC := map[string]netip.Addr{}
 	for _, line := range strings.Split(arp, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 6 || f[5] != routerenv.LANInterface || !validLANIP(f[0]) {
@@ -115,23 +118,28 @@ func parseLANDevices(leases, arp string) []LANDevice {
 		if e != nil {
 			continue
 		}
-		d := byMAC[mac]
-		d.MAC = mac
-		d.IP = f[0]
-		d.Online = true
-		byMAC[mac] = d
-	}
-	owners := map[string]string{}
-	for _, d := range byMAC {
-		if d.Online {
-			owners[d.IP] = d.MAC
+		addr := netip.MustParseAddr(f[0])
+		arpOwners[addr.String()] = mac
+		if previous := arpByMAC[mac]; !previous.IsValid() || addr.Less(previous) {
+			arpByMAC[mac] = addr
+		}
+		if _, ok := byMAC[mac]; !ok {
+			byMAC[mac] = LANDevice{MAC: mac}
 		}
 	}
 	out := []LANDevice{}
 	for _, d := range byMAC {
-		if owner, ok := owners[d.IP]; ok && owner != d.MAC {
+		if owner, ok := arpOwners[d.IP]; ok && owner != d.MAC {
 			d.IP = ""
 		}
+		// A stale ARP entry for the same MAC must not override its new DHCP
+		// lease. Only use ARP as the address source when no lease is usable.
+		if d.IP == "" {
+			if addr := arpByMAC[d.MAC]; addr.IsValid() && arpOwners[addr.String()] == d.MAC {
+				d.IP = addr.String()
+			}
+		}
+		d.Online = arpOwners[d.IP] == d.MAC
 		out = append(out, d)
 	}
 	sort.Slice(out, func(i, j int) bool {

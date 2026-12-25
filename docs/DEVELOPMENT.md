@@ -2,12 +2,12 @@
 
 ## Инструменты
 
-- Go **1.27.4**, Python 3, Node.js **24**.
+- Go **1.27.5**, Python 3, Node.js **24**.
 - Vue 3, TypeScript и Vite закреплены точными версиями в `web/package-lock.json`.
 - Для браузерных сценариев — Playwright из `tools/browser/package-lock.json` и Chromium.
 
 Типы в `.ts` и шаблонах `.vue` проверяет `vue-tsc` через `typescript-native-bridge`.
-Мост использует движок TypeScript 7.0.2 и предоставляет JavaScript API TypeScript 6,
+Мост использует движок TypeScript 7.1.2 и предоставляет JavaScript API TypeScript 6,
 который нужен `vue-tsc`. Переопределения в `web/package.json` фиксируют один и тот
 же мост для зависимостей Vue и Volar. Vite 8 использует `build.rolldownOptions`.
 

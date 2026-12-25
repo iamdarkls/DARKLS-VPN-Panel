@@ -1,11 +1,32 @@
 package panel
 
 import (
+	"context"
+	"darkls-panel/internal/routerenv"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 )
+
+// The helper's default upstream is the router's stock DNS. Restarting a live
+// helper cannot repair that upstream, and briefly drops DNS for LAN clients.
+func dnsHelperNeedsRepair(ctx context.Context, running bool, probe func(string) error, wait func()) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if !running {
+		return true, nil
+	}
+	if !dnsFailureConfirmed(func() error { return probe(routerenv.HelperDNS) }, wait) {
+		return false, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	upstreamOK := probe(routerenv.StockDNS) == nil
+	return upstreamOK && ctx.Err() == nil, ctx.Err()
+}
 
 // A missing process is repaired immediately; an upstream timeout must repeat.
 func dnsFailureConfirmed(probe func() error, wait func()) bool {
