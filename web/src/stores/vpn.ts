@@ -1,11 +1,12 @@
 import { computed, ref } from 'vue';
 import { api, sessionGeneration } from '../api';
-import type { Status, Device, Activity, DiagnosticOperation } from '../types';
+import type { Status, Device, FlowSnapshot, Activity, DiagnosticOperation } from '../types';
 import { auth, busy } from './sessionState';
 import { notice, stamp } from '../composables/ui';
 export const status = ref<Status>({}),
   operation = ref<DiagnosticOperation | null>(null),
   devices = ref<Device[]>([]),
+  traffic = ref<FlowSnapshot>(),
   activity = ref<Activity>({});
 let statusRequest: Promise<void> | undefined,
   activityRequest: Promise<void> | undefined,
@@ -17,7 +18,11 @@ try {
   read = localStorage.getItem('darkls-notifications-read') || '';
 } catch {}
 export async function loadDevices() {
-  devices.value = (await api<{ devices: Device[] }>('devices')).devices || [];
+  const epoch = sessionGeneration();
+  const result = await api<{ devices: Device[]; traffic?: FlowSnapshot }>('devices');
+  if (epoch !== sessionGeneration()) return;
+  devices.value = result.devices || [];
+  traffic.value = result.traffic;
 }
 export function refreshStatus() {
   if (!auth.loggedIn || busy.value) return Promise.resolve();
@@ -125,6 +130,7 @@ export function resetVPN() {
   operation.value = null;
   operationRequest = undefined;
   devices.value = [];
+  traffic.value = undefined;
   activity.value = {};
   activityAt = 0;
   shown.clear();

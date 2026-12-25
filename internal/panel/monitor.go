@@ -15,6 +15,9 @@ var errDiagnosticIncomplete = errors.New("проверка не завершен
 // Monitor owns failure streaks and monotonic cooldowns inside the serving panel.
 // The shell watchdog supervises only its process and heartbeat.
 type Monitor struct {
+	lastAudit                                          time.Time
+	auditIndex, stable                                 int
+	hadFailure, clientsPending                         bool
 	server                                             *Server
 	lastDeep, lastProbe, lastMaintenance, lastRecovery time.Time
 	httpsFailures, dnsFailures                         int
@@ -86,9 +89,13 @@ func (m *Monitor) tick(parent context.Context) {
 		maintainLogs()
 		m.lastMaintenance = now
 	}
-	if updateBusy() || s.pendingRecovery() || s.disabled() || coreJobActive(s.coreJob()) {
-		m.httpsFailures = 0
-		m.dnsFailures = 0
+	disabled := s.disabled()
+	if updateBusy() || s.pendingRecovery() || disabled || coreJobActive(s.coreJob()) {
+		m.httpsFailures, m.dnsFailures, m.stable = 0, 0, 0
+		if disabled {
+			m.hadFailure, m.clientsPending = false, false
+		}
+		m.lastProbe = time.Time{}
 		return
 	}
 	// Avoid competing with user changes, benchmarks and service diagnostics.
@@ -122,6 +129,9 @@ func (m *Monitor) tick(parent context.Context) {
 	interrupted := ctx.Err() != nil
 	cancel()
 	releaseDiagnostic()
+	if !interrupted && reason == "" && httpsVerified {
+		m.maintainRoutes(parent, now)
+	}
 	cooldown := 180 * time.Second
 	if structural {
 		cooldown = 15 * time.Second
@@ -143,6 +153,8 @@ func (m *Monitor) observe(ctx context.Context, now time.Time, quick func(context
 		return "", false
 	}
 	if quickErr != nil {
+		m.hadFailure = true
+		m.stable = 0
 		return quickErr.Error(), true
 	}
 
@@ -162,12 +174,28 @@ func (m *Monitor) observe(ctx context.Context, now time.Time, quick func(context
 			}
 		}
 	}
-	if now.Year() >= 2025 && (deep || due(now, m.lastProbe, 30*time.Second)) && ctx.Err() == nil {
+	interval := 30 * time.Second
+	if m.hadFailure || m.clientsPending {
+		interval = 15 * time.Second
+	} else if m.stable >= 5 {
+		interval = time.Minute
+	}
+	if now.Year() >= 2025 && (deep || due(now, m.lastProbe, interval)) && ctx.Err() == nil {
 		err := https()
 		if !errors.Is(ctx.Err(), context.Canceled) {
 			m.lastProbe = now
 		}
 		if ctx.Err() == nil {
+			if err != nil {
+				m.hadFailure = true
+				m.stable = 0
+			} else {
+				m.stable++
+				if m.hadFailure {
+					m.clientsPending = true
+					m.hadFailure = false
+				}
+			}
 			m.httpsFailures = failureStreak(m.httpsFailures, err)
 			if m.httpsFailures >= 2 {
 				reason = "HTTPS через VPN не ответил на обеих целях дважды"

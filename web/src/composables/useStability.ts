@@ -15,11 +15,15 @@ export function useStability() {
     xrayPassword = ref(''),
     monitorPassword = ref(''),
     backup = ref(false),
+    channels = ref<Profile>({}),
     changed = ref(false),
     form = reactive<Preferences>({
       monitor_services: true,
       interval_seconds: 300,
       auto_failover: false,
+      auto_udp: false,
+      usb_backup: false,
+      failover_ids: [],
     });
   const summary = computed(() => {
     const s = activity.value.summary || {};
@@ -67,7 +71,16 @@ export function useStability() {
         api<Profile>('profiles'),
       ]);
       backup.value = !!profiles.backup_configured;
-      if (!changed.value) Object.assign(form, p);
+      channels.value = profiles;
+      if (!changed.value) {
+        const ids = (p.failover_ids || []).filter((id) =>
+          profiles.available?.some((item) => item.id === id)
+        );
+        Object.assign(form, p, {
+          failover_ids: ids,
+          auto_failover: p.auto_failover && (backup.value || ids.length > 0),
+        });
+      }
     }
   }
   async function recoverPending(offline = false) {
@@ -149,6 +162,7 @@ export function useStability() {
     changed,
     form,
     backup,
+    channels,
     monitorPassword,
     save,
     refresh,

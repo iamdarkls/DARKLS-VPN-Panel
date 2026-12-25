@@ -91,11 +91,19 @@ rollback() {
   rm -f "$PANEL/policy-v130.ready"
   if start_and_check; then touch "$PKG/rollback.ok"; echo 'Previous panel restored'; else echo 'Rollback startup failed; see /tmp/darkls-panel.log'; fi
 }
+check_new_panel() {
+  for attempt in 1 2 3; do
+    if ready && "$PANEL/darkls-panel" --check-panel; then return 0; fi
+    sleep 2
+  done
+  echo 'Local panel verification failed'
+  return 1
+}
 finish() {
   result=$?
   trap - 0
   set +e
-  if [ "$result" -eq 0 ]; then start_and_check || result=1; fi
+  if [ "$result" -eq 0 ]; then start_and_check && check_new_panel || result=1; fi
   if [ "$result" -ne 0 ]; then
     if [ "$CHANGED" -eq 1 ]; then rollback; else start_and_check; fi
     echo 'Update failed; package retained for diagnosis'

@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-var advancedPaths = map[string]bool{"/api/report": true, "/api/connectivity": true, "/api/recover-part": true, "/api/dependencies": true, "/api/service-history": true, "/api/preview": true, "/api/timer": true, "/api/quic-observation": true, "/api/storage": true, "/api/storage-delete": true, "/api/cleanup-settings": true, "/api/cleanup-now": true, "/api/preferences": true, "/api/profiles": true, "/api/profile-save": true, "/api/profile-switch": true, "/api/xhttp-benchmark": true, "/api/xhttp-apply": true, "/api/load-test": true}
+var advancedPaths = map[string]bool{"/api/server-latency": true, "/api/device-repair": true, "/api/report": true, "/api/connectivity": true, "/api/recover-part": true, "/api/dependencies": true, "/api/service-history": true, "/api/preview": true, "/api/timer": true, "/api/quic-observation": true, "/api/storage": true, "/api/storage-delete": true, "/api/cleanup-settings": true, "/api/cleanup-now": true, "/api/preferences": true, "/api/profiles": true, "/api/profile-save": true, "/api/profile-switch": true, "/api/xhttp-benchmark": true, "/api/xhttp-apply": true, "/api/load-test": true}
 
 func (s *Server) advancedAPI(w http.ResponseWriter, r *http.Request) bool {
 
@@ -33,11 +33,13 @@ func (s *Server) advancedAPI(w http.ResponseWriter, r *http.Request) bool {
 			w.Header().Set("Content-Disposition", `attachment; filename="darkls-diagnostic-report.json"`)
 			_, _ = w.Write(s.report())
 		case "/api/service-history":
-			respond(w, 200, s.serviceHistory())
+			history := s.serviceHistory()
+			history["timeline"] = s.stabilityHistory()
+			respond(w, 200, history)
 		case "/api/storage":
 			respond(w, 200, s.storageStatus())
 		case "/api/profiles":
-			respond(w, 200, s.profileStatus())
+			respond(w, 200, s.controlOptions())
 		case "/api/preferences":
 			respond(w, 200, s.preferences())
 		}
@@ -72,7 +74,7 @@ func (s *Server) advancedAPI(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	// Read-only network diagnostics share one slot; they cannot stack processes.
-	if r.URL.Path == "/api/connectivity" || r.URL.Path == "/api/dependencies" || r.URL.Path == "/api/xhttp-benchmark" || r.URL.Path == "/api/load-test" {
+	if r.URL.Path == "/api/server-latency" || r.URL.Path == "/api/connectivity" || r.URL.Path == "/api/dependencies" || r.URL.Path == "/api/xhttp-benchmark" || r.URL.Path == "/api/load-test" {
 		releaseDiagnostic, err := s.diagnostics.manual(r.Context(), diagnosticLabel(r.URL.Path))
 		if err != nil {
 			fail(w, 409, err)
@@ -80,6 +82,13 @@ func (s *Server) advancedAPI(w http.ResponseWriter, r *http.Request) bool {
 		}
 		defer releaseDiagnostic()
 		switch r.URL.Path {
+		case "/api/server-latency":
+			list, e := s.connections()
+			if e != nil {
+				fail(w, 400, e)
+				break
+			}
+			respond(w, 200, measureServers(r.Context(), list))
 		case "/api/connectivity":
 			c := s.networkOperation(r.Context()).collectConnectivity(true)
 			s.saveConnectivity(c)
@@ -115,7 +124,7 @@ func (s *Server) advancedAPI(w http.ResponseWriter, r *http.Request) bool {
 			if e != nil {
 				fail(w, 400, e)
 			} else {
-				respond(w, 200, map[string]any{"results": d, "note": "Три коротких последовательных теста на отдельном процессе Xray. Рабочая конфигурация не менялась. Сравнение не доказывает стабильность за длительное время; повторите на своей линии в разное время суток."})
+				respond(w, 200, map[string]any{"results": d, "note": "Три профиля по очереди, в каждом три параллельных HTTPS-запроса и загрузка на отдельном процессе Xray. Рабочая конфигурация не менялась. Сравнение не доказывает стабильность за длительное время; повторите на своей линии в разное время суток."})
 			}
 		case "/api/load-test":
 			var req struct {
@@ -195,9 +204,7 @@ func (s *Server) advancedAPI(w http.ResponseWriter, r *http.Request) bool {
 			p := req.Preferences
 			if p.Interval < 120 || p.Interval > 3600 {
 				e = errors.New("интервал от 120 до 3600 секунд")
-			} else if p.AutoFailover && !s.backupConfigured() {
-				e = errors.New("сначала добавьте и проверьте резервный канал")
-			} else {
+			} else if e = s.validatePool(p); e == nil {
 				e = atomicWrite(filepath.Join(s.dir, "preferences.json"), jsonBytes(p))
 			}
 		}
@@ -235,6 +242,33 @@ func (s *Server) advancedAPI(w http.ResponseWriter, r *http.Request) bool {
 		}
 		if e == nil {
 			e = s.deleteStorage(req.ID)
+		}
+	case "/api/device-repair":
+		var req struct {
+			MAC     string `json:"mac"`
+			IP      string `json:"ip"`
+			Cleanup bool   `json:"cleanup"`
+		}
+		if e = decode(w, r, &req); e != nil {
+			break
+		}
+		if req.MAC == "" || !validLANIP(req.IP) {
+			e = errors.New("укажите устройство и адрес")
+			break
+		}
+		done, err := s.diagnostics.manual(r.Context(), "восстановление устройства")
+		if err != nil {
+			fail(w, 409, err)
+			return true
+		}
+		defer done()
+		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+		defer cancel()
+		var result repairResult
+		result, e = s.networkOperation(ctx).recoverClients(ctx, req.MAC, req.IP, req.Cleanup)
+		if e == nil {
+			respond(w, 200, result)
+			return true
 		}
 	case "/api/recover-part":
 		var req struct {

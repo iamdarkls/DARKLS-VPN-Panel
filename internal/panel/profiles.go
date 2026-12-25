@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -18,13 +17,16 @@ import (
 )
 
 type Preferences struct {
-	MonitorServices bool `json:"monitor_services"`
-	Interval        int  `json:"interval_seconds"`
-	AutoFailover    bool `json:"auto_failover"`
+	AutoUDP         bool     `json:"auto_udp"`
+	Pool            []string `json:"failover_ids"`
+	USBBackup       bool     `json:"usb_backup"`
+	MonitorServices bool     `json:"monitor_services"`
+	Interval        int      `json:"interval_seconds"`
+	AutoFailover    bool     `json:"auto_failover"`
 }
 
 func (s *Server) preferences() Preferences {
-	p := Preferences{true, 300, false}
+	p := Preferences{MonitorServices: true, Interval: 300}
 	_ = readJSON(filepath.Join(s.dir, "preferences.json"), &p)
 	if p.Interval < 120 || p.Interval > 3600 {
 		p.Interval = 300
@@ -126,8 +128,8 @@ func (s *Server) activeProfile() (string, any) {
 	var active map[string]any
 	_ = readJSON(filepath.Join(s.dir, "active-profile.json"), &active)
 	name := "primary"
-	if active["name"] == "backup" {
-		name = "backup"
+	if active["name"] == "backup" || active["name"] == "saved" {
+		name = active["name"].(string)
 	}
 	return name, active["at"]
 }
@@ -135,6 +137,23 @@ func (s *Server) activeProfile() (string, any) {
 func (s *Server) profileStatus() map[string]any {
 	name, at := s.activeProfile()
 	return map[string]any{"active": name, "backup_configured": s.backupConfigured(), "auto_failover": s.preferences().AutoFailover, "last_switch": at}
+}
+
+// Saved names belong in the authenticated control form only, not in diagnostic exports.
+func (s *Server) controlOptions() map[string]any {
+	status := s.profileStatus()
+	items, _ := s.connections()
+	choices := make([]serverChoice, 0, len(items))
+	for _, item := range items {
+		choices = append(choices, serverChoice{item.ID, item.Name})
+	}
+	status["available"] = choices
+	mounted := coreUSBMounted()
+	status["usb_mounted"] = mounted
+	if mounted {
+		status["last_usb"] = latestBackup(coreUSB)
+	}
+	return status
 }
 func (s *Server) candidate(ctx context.Context, cfg map[string]any, port int, run func(*http.Client) error) error {
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
@@ -259,18 +278,39 @@ func (s *Server) switchProfile(ctx context.Context, name string, reason ...strin
 	if e := readJSON(s.profilePath(name), &out); e != nil {
 		return errors.New("профиль не настроен")
 	}
-	from := s.activeConnectionID()
 	why := "profile"
 	if len(reason) > 0 {
 		why = reason[0]
 	}
-	defer func() { s.recordSwitch(from, out, why, err) }()
 	if e := s.testOutbound(ctx, out); e != nil {
-		return errors.New("выбранный канал не прошёл проверку; рабочий канал сохранён")
+		err = errors.New("выбранный канал не прошёл проверку; рабочий канал сохранён")
+		s.recordSwitch(s.activeConnectionID(), out, why, err)
+		return err
 	}
+	return s.applyVerifiedChannel(name, out, why)
+}
+func (s *Server) applyVerifiedChannel(name string, out map[string]any, why string) (err error) {
+	from := s.activeConnectionID()
+	defer func() { s.recordSwitch(from, out, why, err) }()
 	cfg, e := s.readVPNConfig()
 	if e != nil {
 		return e
+	}
+	if name == "saved" {
+		if _, e = os.Stat(s.profilePath("primary")); os.IsNotExist(e) {
+			current, e := vpnOutbound(cfg)
+			if e != nil {
+				return e
+			}
+			if e = os.MkdirAll(filepath.Dir(s.profilePath("primary")), 0700); e != nil {
+				return e
+			}
+			if e = atomicWrite(s.profilePath("primary"), jsonBytes(current)); e != nil {
+				return e
+			}
+		} else if e != nil {
+			return e
+		}
 	}
 	original := jsonBytes(cfg)
 	if e = replaceVPN(cfg, out); e != nil {
@@ -328,28 +368,6 @@ func (s *Server) commitProfileSwitch(cfg map[string]any, original []byte, name s
 	committed = true
 	appendEvent("profile", "Активен канал "+name)
 	return nil
-}
-
-func (s *Server) failover() error {
-	st := s.profileStatus()
-	if st["active"] == "backup" {
-		return errors.New("резерв уже активен; автоматического возврата и циклических переключений нет")
-	}
-	b, _ := os.ReadFile(s.runtimePath("last-failover"))
-	last, _ := strconv.ParseFloat(strings.TrimSpace(string(b)), 64)
-	uptime, _ := os.ReadFile("/proc/uptime")
-	fields := strings.Fields(string(uptime))
-	var now float64
-	if len(fields) > 0 {
-		now, _ = strconv.ParseFloat(fields[0], 64)
-	}
-	if now-last < 300 && last > 0 {
-		return errors.New("интервал между переключениями 5 минут")
-	}
-	_ = atomicWrite(s.runtimePath("last-failover"), []byte(fmt.Sprint(now)))
-	ctx, cancel := context.WithTimeout(s.networkContext(), 60*time.Second)
-	defer cancel()
-	return s.switchProfile(ctx, "backup", "automatic")
 }
 
 type profileJournal struct {

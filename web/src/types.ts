@@ -140,8 +140,32 @@ export interface Connections {
   limit?: number;
   profile?: Profile;
 }
+export interface ServerLatency {
+  id: string;
+  tcp: boolean;
+  online: boolean;
+  ms: number;
+}
+export interface FlowSnapshot {
+  clients?: Record<
+    string,
+    { flows: number; waiting: number; sent: number; received: number; accounted: boolean }
+  >;
+  available: boolean;
+  partial: boolean;
+  can_delete: boolean;
+}
+export interface RepairResult {
+  checked: number;
+  cleared: number;
+  restored: number;
+  supported: boolean;
+}
 export interface Profile {
-  active?: string;
+  active?: 'primary' | 'backup' | 'saved';
+  available?: { id: string; name: string }[];
+  usb_mounted?: boolean;
+  last_usb?: number;
   backup_configured?: boolean;
   auto_failover?: boolean;
   last_switch?: number;
@@ -150,6 +174,9 @@ export interface Preferences {
   monitor_services: boolean;
   interval_seconds: number;
   auto_failover: boolean;
+  failover_ids: string[];
+  usb_backup: boolean;
+  auto_udp: boolean;
 }
 export interface Storage {
   items?: { id: string; name: string; bytes: number; consequence: string }[];
@@ -180,7 +207,19 @@ export interface Activity {
   summary?: Record<string, string | number | boolean>;
   notifications?: { id: string; at: number; kind: string; message: string }[];
 }
+export interface AvailabilityBucket {
+  at: number;
+  observed: number;
+  failed: number;
+}
+export interface Timeline {
+  day: AvailabilityBucket[];
+  week: AvailabilityBucket[];
+  incidents:
+    { start: number; end?: number; cause: string; action?: string; result: string }[] | null;
+}
 export interface ServiceHistory {
+  timeline?: Timeline;
   current?: Record<
     string,
     { service: string; state: string; since: number; at: number; tunnel_ok: boolean | null }

@@ -31,6 +31,7 @@ type Server struct {
 	subscriptionMu      sync.Mutex
 	pendingSubscription subscriptionReview
 	lastCPU             cpuSample
+	lastXray            processSample
 }
 
 func newServer(root, host string, runner Runner) *Server {

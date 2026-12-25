@@ -253,8 +253,8 @@ func (s *Server) apply(st State, expected string, operationID ...string) (backup
 	if err = s.reloadRouting(!bytes.Equal(oldConfig, config), !bytes.Equal(oldTG, tg)); err != nil {
 		return backup, err
 	}
-	if routingChanged || !bytes.Equal(oldConfig, config) {
-		if err = s.syncGroupRouting(); err != nil {
+	if !s.disabled() && (routingChanged || !bytes.Equal(oldConfig, config)) {
+		if err = s.syncPreparedRouting(st); err != nil {
 			return backup, err
 		}
 	}

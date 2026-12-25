@@ -133,15 +133,23 @@ func (s *Server) ensureGroupSets(st State) error {
 
 var privateRanges = []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4"}
 
-func (s *Server) exclusions() []string {
+func (s *Server) natListings() map[string]string {
+	result := map[string]string{}
+	for _, chain := range []string{tcpChain.top, tcpChain.a, tcpChain.b} {
+		out, _ := s.run("iptables", "-t", "nat", "-S", chain)
+		result[chain] = string(out)
+	}
+	return result
+}
+
+func exclusionsFrom(listings map[string]string) []string {
 	found := map[string]bool{}
 	for _, r := range privateRanges {
 		found[r] = true
 	}
 	// Preserve existing endpoint exclusions, including after switching profiles.
-	for _, chain := range []string{tcpChain.top, tcpChain.a, tcpChain.b} {
-		out, _ := s.run("iptables", "-t", "nat", "-S", chain)
-		for _, line := range strings.Split(string(out), "\n") {
+	for _, out := range listings {
+		for _, line := range strings.Split(out, "\n") {
 			f := strings.Fields(line)
 			if len(f) == 6 && f[2] == "-d" && f[4] == "-j" && f[5] == "RETURN" {
 				if p, e := netip.ParsePrefix(f[3]); e == nil && p.Addr().Is4() {
@@ -297,6 +305,10 @@ func (s *Server) syncGroupRouting() error {
 	if e = s.ensureGroupSets(st); e != nil {
 		return e
 	}
+	return s.syncPreparedRouting(st)
+}
+func (s *Server) syncPreparedRouting(st State) error {
+	var e error
 	ips, digest, _ := s.devicePlan(st.Policy)
 	if e = s.replaceDeviceSet(st.Policy, ips); e != nil {
 		return e
@@ -313,7 +325,7 @@ func (s *Server) syncGroupRouting() error {
 			return fmt.Errorf("правило маршрута: %s", limited(out))
 		}
 	}
-	nat, udp, input := buildPolicyRules(st, s.groupRegistry(), s.exclusions())
+	nat, udp, input := buildPolicyRules(st, s.groupRegistry(), exclusionsFrom(s.natListings()))
 	for _, v := range policyChains(nat, udp, input) {
 		if e = s.installBody(v.table, v.top, v.a, v.b, v.rules); e != nil {
 			return e

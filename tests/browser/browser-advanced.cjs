@@ -3,11 +3,17 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
 const respond=(path,data)=>page.route('**/api/'+path,r=>r.fulfill({json:data}));
 await respond('status',{active:true,disabled:false,nat:true,udp:true,xray:true,dns:true,watch:true});
 await respond('activity',{recovery:[{kind:'recovery_confirmed',at:1792250010,message:'DNS, правила и HTTPS подтверждены после восстановления: переключение на резерв'}]});
-await respond('service-history',{current:{instagram:{service:'instagram',state:'challenge',since:1792250000,at:1792250010,tunnel_ok:true}},events:[{service:'instagram',at:1792250000,state:'challenge',previous:'timeout',previous_duration_seconds:65}],retention:'48 часов, ограничение RAM'});
+const samples = n => Array.from({length:n}, (_,i)=>({at:1792250000+i*3600,observed:60,failed:i===2?10:0}));
+await respond('service-history',{timeline:{day:samples(24),week:samples(28),incidents:[]},current:{instagram:{service:'instagram',state:'challenge',since:1792250000,at:1792250010,tunnel_ok:true}},events:[{service:'instagram',at:1792250000,state:'challenge',previous:'timeout',previous_duration_seconds:65}],retention:'48 часов, ограничение RAM'});
 await respond('preferences',{monitor_services:true,interval_seconds:300,auto_failover:false});await respond('profiles',{active:'primary',backup_configured:false,auto_failover:false});await respond('github',{configured:true,current:'1.3.0',available:false});await respond('storage',{items:[{id:'panel-previous',name:'Предыдущая панель',bytes:6000000,consequence:'Будет удалена предыдущая копия панели.'}]});
 await page.goto('http://127.0.0.1:18088');await page.locator('#login-form input[name=password]').fill('preview-password');await page.locator('#login-form button').click();await page.locator('.card').first().waitFor();
 await page.locator('.card').first().getByRole('button',{name:'Настроить ↗'}).click();assert.equal(await page.locator('#group-quic').isChecked(),true);await page.locator('#group-quic').uncheck();await page.locator('#edit-form button[type=submit]').click();await page.locator('#apply').click();await page.getByRole('heading',{name:'Перед применением'}).waitFor();assert.match(await page.locator('dialog[open]').textContent(),/запрет QUIC/);await page.getByRole('button',{name:'Вернуться к редактированию'}).click();assert.equal(await page.locator('#apply').isEnabled(),true);await page.locator('#discard').click();
 await page.locator('[data-view=stability]').click();await page.getByRole('cell',{name:'Проверка Cloudflare',exact:true}).waitFor();
+assert.equal(await page.locator('.uptime-bars button').count(),24);
+await page.getByRole('button',{name:'7 дней',exact:true}).click();
+assert.equal(await page.locator('.uptime-bars button').count(),28);
+await page.locator('.uptime-bars .failed').click();
+await page.getByText(/83.33%/).waitFor();
 const overview=page.locator('.panel-box').filter({has:page.getByRole('heading',{name:'Почему VPN не работает',exact:true})});
 await overview.getByText('Доступность VPN-сервера (TCP)',{exact:true}).waitFor();
 assert.match(await overview.textContent(),/Нет замера/);
@@ -33,6 +39,19 @@ await dependencyBox.getByRole('button',{name:'Проверить зависим�
 await page.locator('[data-view=tuning]').click();let timerBody;await page.route('**/api/timer',r=>{timerBody=r.request().postDataJSON();return r.fulfill({json:{ok:true}})});await page.getByRole('button',{name:'Включить пробный режим на 5 минут'}).click();await page.getByText(/Таймер сохранён/).waitFor();assert.equal(timerBody.minutes,5);assert.equal(timerBody.quic,true);
 await respond('xhttp-benchmark',{results:[{preset:'current',samples:3,failures:0,median_ms:100,download_bytes:1048576,download_mbps:18}],note:'Рабочая конфигурация не менялась'});await page.getByRole('button',{name:'Сравнить три варианта'}).click();await page.getByRole('cell',{name:'18.00 Мбит/с'}).waitFor();
 await respond('load-test',{idle_ms:50,load_ms:200,failures:0,bytes:8388608,enough_samples:true,note:'Нужна отдельная проверка QoS'});await page.getByRole('button',{name:'Измерить задержку под нагрузкой'}).click();await page.getByText('Нужна отдельная проверка QoS',{exact:true}).waitFor();
+const phone={mac:'02:01:02:03:04:05',name:'Phone',ip:'192.168.50.10',online:true};
+await respond('devices',{devices:[phone],traffic:{available:true,can_delete:true,clients:{[phone.ip]:{flows:3,waiting:1,accounted:true,sent:1048576,received:2097152}}}});
+let selectedDevice;
+await page.route('**/api/device-repair',r=>{
+ selectedDevice=r.request().postDataJSON();
+ return r.fulfill({json:{supported:true,restored:1,cleared:1}});
+});
+await page.locator('[data-view=devices]').click();
+await page.getByText(/UDP\/443 без ответа 1/).waitFor();
+await page.getByRole('button',{name:'Восстановить связь',exact:true}).click();
+await page.getByText(/Удалено записей UDP: 1/).waitFor();
+assert.deepEqual(selectedDevice,{mac:phone.mac,ip:phone.ip,cleanup:true});
+await page.locator('[data-view=tuning]').click();
 await page.screenshot({path:'/tmp/darkls-130-stability.png',fullPage:true});await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.screenshot({path:'/tmp/darkls-130-mobile.png'});
 await page.locator('[data-view=servers]').click();await page.locator('#tab-servers-backup').click();await page.getByRole('heading',{name:'Резервный VPN-канал'}).waitFor();await page.getByText('Не настроен',{exact:true}).waitFor();await page.locator('[data-view=stability]').click();await page.locator('#tab-stability-monitor').click();assert.equal(await page.getByRole('checkbox',{name:'Автоматически переключаться на проверенный резерв'}).isDisabled(),true);await page.locator('[data-view=backups]').click();await page.locator('#tab-backups-files').click();await page.getByText('Предыдущая панель ·',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 assert.deepEqual(errors,[]);console.log(JSON.stringify({result:'PASS',checks:['QUIC editor default and preview','preview cancellation retains draft','history outage duration','sanitized report link','connectivity components and incomplete deadline','dependency missing route','Grok HTTPS option and dependency request','QUIC timed trial payload','isolated XHTTP results','bounded load results','failover disabled without backup','storage inventory','mobile overflow'],errors}));await browser.close();})().catch(e=>{console.error(e);process.exit(1)});

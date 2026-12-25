@@ -130,6 +130,8 @@ func diagnosticLabel(path string) string {
 	switch path {
 	case "/api/report":
 		return "диагностический отчёт"
+	case "/api/server-latency":
+		return "замер задержки серверов"
 	case "/api/connectivity":
 		return "проверка подключения"
 	case "/api/dependencies":

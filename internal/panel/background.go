@@ -28,6 +28,7 @@ func (s *Server) startBackground(ctx context.Context) {
 	go runPeriodic(ctx, 15*time.Second, 15*time.Second, s.maintenanceTick)
 	if s.root == "/jffs/xray" {
 		go (&Monitor{server: s}).run(ctx)
+		go runPeriodic(ctx, time.Minute, 30*time.Minute, s.backupTick)
 	}
 	go s.serviceMonitorLoop(ctx)
 	go s.githubLoop(ctx)

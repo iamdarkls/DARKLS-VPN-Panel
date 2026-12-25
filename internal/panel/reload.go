@@ -3,17 +3,14 @@ package panel
 import (
 	"context"
 	"fmt"
-	"net/netip"
-	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
 // Build the Telegram set off to the side, then swap atomically. Domain-based
 // sets are deliberately preserved: clients can cache DNS longer than dnsmasq.
 func (s *Server) syncTelegramSet() error {
-	data, err := os.ReadFile(filepath.Join(s.root, "telegram-networks.txt"))
+	prefixes, err := s.telegramPrefixes()
 	if err != nil {
 		return err
 	}
@@ -27,16 +24,8 @@ func (s *Server) syncTelegramSet() error {
 		}
 	}
 	defer s.run("ipset", "destroy", "darkls_tg_next")
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		prefix, e := netip.ParsePrefix(line)
-		if e != nil || !prefix.Addr().Is4() {
-			return fmt.Errorf("invalid Telegram IPv4 network: %s", line)
-		}
-		if out, e := s.run("ipset", "add", "darkls_tg_next", prefix.Masked().String(), "-exist"); e != nil {
+	for _, prefix := range prefixes {
+		if out, e := s.run("ipset", "add", "darkls_tg_next", prefix, "-exist"); e != nil {
 			return fmt.Errorf("Telegram network: %s", limited(out))
 		}
 	}

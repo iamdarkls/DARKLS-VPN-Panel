@@ -17,6 +17,7 @@ func confirmRepair(check func() error, reason string) error {
 	return nil
 }
 func (s *Server) confirmRecovery(c *Connectivity, reason string) error {
+	trackAction("", strings.Join(c.Actions, ", "))
 	recordRecovery(reason) // attempts, not claims of successful connectivity
 	ctx, cancel := context.WithTimeout(s.networkContext(), 45*time.Second)
 	defer cancel()

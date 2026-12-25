@@ -12,6 +12,8 @@ import ActionButton from '../components/ActionButton.vue';
 
 import { useServers } from '../composables/useServers';
 const {
+  measure,
+  delays,
   testConnection,
   rollback,
   snapshot,
@@ -65,9 +67,11 @@ defineExpose({ refresh });
         title="Текущее подключение"
         class="current-connection"
         :description="
-          (data.profile?.active === 'backup'
-            ? 'Выбран резервный профиль. '
-            : 'Выбран основной профиль. ') + 'Сохранение копии не меняет работающий VPN.'
+          (data.profile?.active === 'saved'
+            ? 'Выбран сервер из списка резервов. '
+            : data.profile?.active === 'backup'
+              ? 'Выбран резервный профиль. '
+              : 'Выбран основной профиль. ') + 'Сохранение копии не меняет работающий VPN.'
         "
       >
         <Facts
@@ -91,6 +95,14 @@ defineExpose({ refresh });
         title="Мои серверы"
         description="Сохрани сервер после проверки и подключайся отдельной кнопкой. Переименование и удаление копии не меняют работающий VPN."
       >
+        <ActionButton
+          v-if="data.items?.length"
+          :disabled="exclusiveOperation"
+          :action="measure"
+          success="Проверка TCP завершена."
+        >
+          Измерить задержку TCP
+        </ActionButton>
         <div id="server-list" class="server-list">
           <div v-if="!data.items?.length" class="empty">
             Здесь будут твои серверы. Добавь новый по ссылке или сохрани текущее подключение.
@@ -104,6 +116,7 @@ defineExpose({ refresh });
           >
             <div class="server-card-head">
               <h3>{{ item.name }}</h3>
+              <span v-if="delays[item.id]" class="tiny">{{ delays[item.id] }}</span>
               <span class="route-tag">
                 {{ item.active ? 'Подключён' : item.primary ? 'Основной профиль' : 'Сохранён' }}
               </span>
@@ -165,7 +178,14 @@ defineExpose({ refresh });
       >
         <Facts
           :rows="[
-            ['Активный канал', profile.active === 'backup' ? 'Резервный' : 'Основной'],
+            [
+              'Активный канал',
+              profile.active === 'saved'
+                ? 'Из списка резервов'
+                : profile.active === 'backup'
+                  ? 'Резервный'
+                  : 'Основной',
+            ],
             ['Резерв', profile.backup_configured ? 'Добавлен и проверен' : 'Не настроен'],
             ['Автопереключение', profile.auto_failover ? 'Включено' : 'Выключено'],
             ['Последнее переключение', stamp(profile.last_switch)],

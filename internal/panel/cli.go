@@ -3,9 +3,11 @@ package panel
 import (
 	"context"
 	"darkls-panel/internal/routerenv"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -17,7 +19,7 @@ import (
 	"time"
 )
 
-var version = "2.4.2"
+var version = "2.5.0"
 
 func tuneRuntime() {
 	// The local control panel has little parallel work. Bound Go's memory target
@@ -46,6 +48,7 @@ func Run() {
 	checkVPN := flag.Bool("check-vpn", false, "проверить HTTPS через локальный SOCKS Xray")
 	upgradeXray := flag.String("upgrade-xray", "", "установить официальное ядро Xray 26.10.10 arm64 с откатом")
 	rollbackXray := flag.Bool("rollback-xray", false, "вернуть предыдущее ядро Xray с USB")
+	checkPanel := flag.Bool("check-panel", false, "проверить версию локальной панели и настройки")
 	checkRouter := flag.Bool("check-router", false, "проверить содержимое правил и VPN DNS")
 	maintain := flag.Bool("maintain-logs", false, "ограничить журналы в RAM")
 	showVersion := flag.Bool("version", false, "показать версию")
@@ -67,6 +70,12 @@ func Run() {
 		return
 	}
 	s := newServer(*root, *listen, realRunner{})
+	if *checkPanel {
+		if e := s.checkLocalPanel(); e != nil {
+			log.Fatal(e)
+		}
+		return
+	}
 	if *maintain {
 		maintainLogs()
 		return
@@ -257,4 +266,21 @@ func Run() {
 	if e = server.Serve(listener); e != nil && !errors.Is(e, http.ErrServerClosed) {
 		log.Print(e)
 	}
+}
+
+func (s *Server) checkLocalPanel() error {
+	if _, err := s.state(); err != nil {
+		return err
+	}
+	client := http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Get("http://" + s.host + "/api/update-status")
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	var status struct{ Version string }
+	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&status) != nil || status.Version != version {
+		return errors.New("локальная панель не подтвердила версию")
+	}
+	return nil
 }

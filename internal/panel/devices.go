@@ -264,7 +264,7 @@ func (s *Server) devicePayload() map[string]any {
 			devices = append(devices, LANDevice{MAC: d.MAC, Name: d.Name})
 		}
 	}
-	return map[string]any{"devices": devices, "policy": st.Policy, "refresh_seconds": 15}
+	return map[string]any{"traffic": readFlows(), "devices": devices, "policy": st.Policy, "refresh_seconds": 15}
 }
 func removeDeviceDigest() { _ = os.Remove(filepath.Clean("/tmp/darkls-device-digest")) }
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Availability from '../components/Availability.vue';
 import CredentialScope from '../components/CredentialScope.vue';
 
 import ConnectionOverview from '../components/ConnectionOverview.vue';
@@ -26,6 +27,7 @@ const {
   changed,
   form,
   backup,
+  channels,
   monitorPassword,
   save,
   refresh,
@@ -44,6 +46,7 @@ defineExpose({ refresh });
       tabindex="0"
     >
       <ConnectionOverview />
+      <Availability v-if="history.timeline" :timeline="history.timeline" />
       <PanelBox
         title="Сводка за последние 24 часа"
         description="Доступность по HTTPS-пробам общего туннеля. Состояние отдельных сайтов может отличаться."
@@ -191,10 +194,54 @@ defineExpose({ refresh });
             Интервал в секундах: 120–3600
             <input v-model.number="form.interval_seconds" type="number" min="120" max="3600" />
           </label>
+          <h3>Восстановление клиентов</h3>
           <label class="quic-label">
-            <input v-model="form.auto_failover" type="checkbox" :disabled="!backup" />
+            <input v-model="form.auto_udp" type="checkbox" />
+            Очищать записи UDP/443 без ответа после восстановления HTTPS
+          </label>
+          <p class="tiny muted">
+            Только для устройств VPN при наличии conntrack. Два замера без ответа могут означать и
+            обычную задержку.
+          </p>
+          <h3>Резервные серверы</h3>
+          <p class="tiny muted">
+            Выбери дополнительные подключения. После сбоя панель проверит до двух кандидатов по
+            задержке TCP и подтвердит HTTPS перед переключением. Пауза между попытками 5 минут.
+          </p>
+          <label class="quic-label" v-for="item in channels.available" :key="item.id">
+            <input
+              v-model="form.failover_ids"
+              type="checkbox"
+              :value="item.id"
+              @change="!backup && !form.failover_ids.length && (form.auto_failover = false)"
+            />
+            {{ item.name }}
+          </label>
+          <p class="tiny muted">
+            {{
+              backup
+                ? 'Выделенный резерв также участвует в выборе.'
+                : 'Можно выбрать серверы из списка сохранённых.'
+            }}
+          </p>
+          <label class="quic-label">
+            <input
+              v-model="form.auto_failover"
+              type="checkbox"
+              :disabled="!backup && !form.failover_ids.length"
+            />
             Автоматически переключаться на проверенный резерв
           </label>
+          <h3>Копии настроек</h3>
+          <label class="quic-label">
+            <input v-model="form.usb_backup" type="checkbox" />
+            Ежедневно сохранять группы и устройства на USB
+          </label>
+          <p class="tiny muted">
+            WINDOWS_10 · {{ channels.usb_mounted ? 'подключён' : 'отключён' }} ·
+            {{ channels.last_usb ? 'Последняя копия ' + stamp(channels.last_usb) : 'Нет копий' }}.
+            Семь файлов по дням недели. Пароли и ключи VPN в копию не входят.
+          </p>
         </div>
         <CredentialScope>
           <label>

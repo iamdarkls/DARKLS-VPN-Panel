@@ -40,7 +40,7 @@ func appendHistory(path string, value any) {
 	defer f.Close()
 	_ = json.NewEncoder(f).Encode(value)
 }
-func readHistory[T any](path string) []T {
+func readHistory[T any](path string, keep func(T) bool) []T {
 	out := []T{}
 	f, e := os.Open(path)
 	if e != nil {
@@ -51,7 +51,7 @@ func readHistory[T any](path string) []T {
 	sc.Buffer(make([]byte, 4096), 16384)
 	for sc.Scan() {
 		var x T
-		if json.Unmarshal(sc.Bytes(), &x) == nil {
+		if json.Unmarshal(sc.Bytes(), &x) == nil && keep(x) {
 			out = append(out, x)
 		}
 	}
@@ -81,7 +81,8 @@ type DailySummary struct {
 func summarizeDay(samples []ProbeSample, resources []ResourceSample, now int64) DailySummary {
 	start := now - 86400
 	out := DailySummary{From: start, Until: now, Unknown: 86400, Note: "По HTTPS-пробам, с точностью их интервала. Пропуски более 100 секунд считаются неизвестными. История в RAM с момента запуска сбора, максимум 512 КиБ на журнал; после перезагрузки роутера начинается заново."}
-	probes := []ProbeSample{}
+	// The caller passes a private slice. Filter and deduplicate in place.
+	probes := samples[:0]
 	for _, s := range samples {
 		if s.At > now || s.At < start-100 {
 			continue
@@ -190,13 +191,15 @@ func (s *Server) sampleResources() {
 	appendHistory(s.runtimePath("resources.jsonl"), sample)
 }
 func (s *Server) activity() map[string]any {
-	summary := summarizeDay(readHistory[ProbeSample](probeHistoryPath), readHistory[ResourceSample](s.runtimePath("resources.jsonl")), time.Now().Unix())
+	now := time.Now().Unix()
+	probes := readHistory(probeHistoryPath, func(p ProbeSample) bool { return p.At >= now-86500 && p.At <= now })
+	resources := readHistory(s.runtimePath("resources.jsonl"), func(r ResourceSample) bool { return r.At >= now-86400 && r.At <= now })
+	summary := summarizeDay(probes, resources, now)
 	relevant := map[string]bool{"vpn": true, "vpn_error": true, "recovery": true, "manual_repair": true, "profile": true, "connection": true, "update_error": true}
 	recoveryKinds := map[string]bool{"recovery": true, "recovery_failed": true, "recovery_unconfirmed": true,
 		"recovery_confirmed": true, "manual_repair": true, "server_unreachable": true, "wan_unconfirmed": true}
 	events := []map[string]any{}
 	recovery := []Event{}
-	now := time.Now().Unix()
 	lastKey := ""
 	for _, e := range readEvents() {
 		if e.At < now-86400 || e.At > now {

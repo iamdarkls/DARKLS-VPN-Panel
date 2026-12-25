@@ -3,7 +3,8 @@ import PanelBox from '../components/PanelBox.vue';
 import ActionButton from '../components/ActionButton.vue';
 
 import { useDevices } from '../composables/useDevices';
-const { draft, busy, loadDevices, all, selected, toggle } = useDevices();
+const { draft, busy, loadDevices, online, traffic, repair, bytes, all, selected, toggle } =
+  useDevices();
 defineExpose({ refresh: loadDevices });
 </script>
 <template>
@@ -55,6 +56,39 @@ defineExpose({ refresh: loadDevices });
         Выбор сохраняется по MAC-адресу. IP обновляются каждые 15 секунд. Уже открытые соединения
         могут сохранять прежний маршрут. Если устройство сменит приватный MAC, выбери его заново.
       </p>
+    </PanelBox>
+    <PanelBox
+      title="Активные соединения"
+      description="Снимок IPv4 при обновлении списка. Счётчики относятся к открытым соединениям по всем маршрутам."
+    >
+      <p v-if="!traffic?.available" class="muted">
+        Прошивка не предоставила таблицу соединений. Доступна проверка маршрутов.
+      </p>
+      <p v-if="traffic?.partial" class="muted">Таблица показана частично.</p>
+      <p v-if="!online.length" class="muted">Нет устройств с подтверждённым адресом.</p>
+      <div v-for="d in online" :key="d.mac" class="device-row">
+        <div>
+          <strong>{{ d.name || d.mac }} · {{ d.ip }}</strong>
+          <p v-if="d.stats" class="tiny muted">
+            {{ d.stats.flows }} соединений · UDP/443 без ответа {{ d.stats.waiting }}
+            <br />
+            <template v-if="d.stats.accounted">
+              ↑ {{ bytes(d.stats.sent) }} · ↓ {{ bytes(d.stats.received) }}
+            </template>
+            <template v-else>Учёт байтов недоступен</template>
+          </p>
+        </div>
+        <ActionButton
+          :disabled="
+            busy ||
+            (draft?.policy.mode === 'include' && !selected(d.mac)) ||
+            (draft?.policy.mode === 'exclude' && !!selected(d.mac))
+          "
+          :action="() => repair(d)"
+        >
+          Восстановить связь
+        </ActionButton>
+      </div>
     </PanelBox>
   </section>
 </template>

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -116,10 +117,22 @@ func (s *Server) benchmarkXHTTP(ctx context.Context) ([]TrialResult, error) {
 		r := TrialResult{Preset: preset}
 		e = s.candidate(ctx, candidate, 10819, func(client *http.Client) error {
 			times := []float64{}
-			for i := 0; i < 3; i++ {
-				ms, e := latencySample(ctx, client)
+			// Share the candidate tunnel, like three LAN clients under load.
+			var group sync.WaitGroup
+			var measurements [3]float64
+			for i := range measurements {
+				group.Go(func() {
+					ms, err := latencySample(ctx, client)
+					if err == nil {
+						measurements[i] = ms
+					}
+				})
+			}
+			n, mbps, downloadErr := boundedDownload(ctx, client, 1<<20)
+			group.Wait()
+			for _, ms := range measurements {
 				r.Samples++
-				if e != nil {
+				if ms <= 0 {
 					r.Failures++
 				} else {
 					times = append(times, ms)
@@ -129,10 +142,9 @@ func (s *Server) benchmarkXHTTP(ctx context.Context) ([]TrialResult, error) {
 				sort.Float64s(times)
 				r.MedianMS = times[len(times)/2]
 			}
-			n, mbps, e := boundedDownload(ctx, client, 1<<20)
 			r.DownloadBytes = n
 			r.DownloadMbps = mbps
-			return e
+			return downloadErr
 		})
 		if e != nil {
 			r.Error = "Тест не прошёл; рабочий канал не менялся"
@@ -182,8 +194,18 @@ func (s *Server) applyTuning(ctx context.Context, preset string) error {
 	if e != nil {
 		return e
 	}
-	profile, _ := s.profileStatus()["active"].(string)
-	snapshotPath := s.profilePath("tuning-" + profile)
+	profile, _ := s.activeProfile()
+	// One automatic slot can host different saved servers. Keep each
+	// server's original XMUX settings independent of its current tuning.
+	snapshotName := "tuning-" + profile
+	if profile == "saved" {
+		base := cloneConfig(cfg)
+		mux, _ := muxSettings(base)
+		delete(mux, "xmux")
+		outbound, _ := vpnOutbound(base)
+		snapshotName += "-" + s.connectionID(outbound)
+	}
+	snapshotPath := s.profilePath(snapshotName)
 	var snapshot muxSnapshot
 	if preset == "restore" {
 		if e = readJSON(snapshotPath, &snapshot); e != nil {

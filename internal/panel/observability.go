@@ -94,6 +94,7 @@ func recordProbe(err error, d time.Duration) {
 	}
 	_ = atomicWrite(probeStatePath, jsonBytes(p))
 	if time.Now().Year() >= 2025 {
+		trackProbe(p)
 		appendHistory(probeHistoryPath, ProbeSample{At: p.CheckedAt, Kind: "probe", OK: p.OK, MS: p.DurationMS})
 	}
 }

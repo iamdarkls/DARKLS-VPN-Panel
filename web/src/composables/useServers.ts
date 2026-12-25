@@ -2,7 +2,7 @@ import { useUnsavedForm } from './useUnsavedForm';
 import { registerUnsaved } from '../stores/forms';
 import { ref, reactive, onUnmounted } from 'vue';
 import { api } from '../api';
-import type { Connections, ServerItem, Profile } from '../types';
+import type { Connections, ServerItem, Profile, ServerLatency } from '../types';
 import { cleanDraft } from '../stores/draft';
 import { refreshStatus } from '../stores/vpn';
 import { clone, notice, stamp, useAction } from './ui';
@@ -245,7 +245,18 @@ export function useServers() {
       }
     );
   }
+  const delays = ref<Record<string, string>>({});
+  async function measure() {
+    const rows = await api<ServerLatency[]>('server-latency', 'POST', {});
+    delays.value = Object.fromEntries(
+      rows.map((row) => [
+        row.id,
+        !row.tcp ? 'Транспорт без TCP' : row.online ? 'TCP · ' + row.ms + ' мс' : 'TCP без ответа',
+      ])
+    );
+  }
   async function load() {
+    delays.value = {};
     data.value = await api<Connections>('connections');
   }
   async function refresh(tab = 'main') {
@@ -321,6 +332,8 @@ export function useServers() {
     notice('Изолированная HTTPS-проверка пройдена.');
   }
   return {
+    measure,
+    delays,
     testConnection,
     rollback,
     snapshot,
