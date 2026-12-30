@@ -24,7 +24,7 @@ import {
   refreshStatus,
   setPower,
 } from './stores/vpn';
-import { theme } from './composables/theme';
+import ThemePicker from './components/ThemePicker.vue';
 import { useAction, perform, errorMessage, stamp, usePolling } from './composables/ui';
 import { views, menus, tabs } from './navigation';
 import type { View } from './navigation';
@@ -59,11 +59,14 @@ watch(collapsed, (value) => {
 watch(
   () => auth.loggedIn,
   (value) => {
-    if (!value) logsOpen.value = false;
+    if (!value) {
+      logsOpen.value = false;
+      menuSearch.value = '';
+    }
   }
 );
 const filteredMenus = computed(() => {
-  const query = menuSearch.value.toLowerCase();
+  const query = menuSearch.value.trim().toLowerCase();
   return menus
     .map(([name, items]): [string, View[]] => [
       name,
@@ -219,16 +222,9 @@ onUnmounted(() => {
 });
 </script>
 <template>
-  <div class="appearance">
-    <label for="theme-select">Тема</label>
-    <select id="theme-select" v-model="theme" aria-label="Тема оформления">
-      <option value="auto">Как в системе</option>
-      <option value="light">Светлая</option>
-      <option value="dark">Тёмная</option>
-    </select>
-  </div>
   <section v-if="!auth.loggedIn" id="login" class="login">
     <form id="login-form" class="login-card" @submit.prevent="submitLogin">
+      <ThemePicker />
       <div class="brand">
         D
         <span>↗</span>
@@ -274,6 +270,7 @@ onUnmounted(() => {
           <NavIcon name="menu" />
         </button>
         <a class="wordmark" href="/">
+          <NavIcon name="mark" />
           DARKLS
           <span>VPN</span>
         </a>
@@ -313,10 +310,13 @@ onUnmounted(() => {
             <span class="nav-label">{{ views[id].title }}</span>
           </button>
         </div>
+        <p v-if="!filteredMenus.length" class="muted">Раздел не найден</p>
       </nav>
       <div class="aside-bottom">
-        <span class="mini-dot"></span>
-        Локальная панель
+        <span class="local-label">
+          <span class="mini-dot"></span>
+          Локальная панель
+        </span>
         <button id="logout" class="link-button" @click="run(logout)">Выйти ↗</button>
         <span id="version" class="tiny">v{{ auth.version }}</span>
       </div>
@@ -324,7 +324,6 @@ onUnmounted(() => {
     <main :aria-busy="navigationBusy">
       <header>
         <div>
-          <p class="eyebrow">NETWORK CONTROL</p>
           <h1 id="page-title">{{ views[view].title }}</h1>
           <p id="page-subtitle" class="muted">{{ views[view].subtitle }}</p>
         </div>
@@ -347,6 +346,7 @@ onUnmounted(() => {
             Ресурсы
           </button>
           <Notifications />
+          <ThemePicker />
         </div>
       </header>
       <PanelBox
@@ -362,9 +362,13 @@ onUnmounted(() => {
           ядра может потребоваться флешка с резервной копией. Диагностика и журналы доступны.
         </p>
       </PanelBox>
-      <section class="health">
+      <section class="health" :class="{ connected: status.active, paused: status.disabled }">
         <div>
-          <span id="vpn-light" class="big-dot" :class="{ on: status.active }"></span>
+          <span id="vpn-light" class="shield">
+            <NavIcon
+              :name="status.active ? 'stability' : status.disabled ? 'power' : 'diagnostics'"
+            />
+          </span>
           <div>
             <strong id="vpn-title">
               {{
@@ -386,8 +390,23 @@ onUnmounted(() => {
           :disabled="busy || exclusiveOperation"
           @click="run(setPower)"
         >
+          <NavIcon name="power" />
           {{ status.disabled ? 'Включить VPN' : 'Выключить VPN' }}
         </button>
+        <svg
+          v-once
+          class="signal"
+          viewBox="0 0 640 160"
+          preserveAspectRatio="none"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            v-for="i in 24"
+            :key="i"
+            :d="`M0 180 C 170 180 215 ${100 - i * 6} 340 ${82 - i * 2} S 520 ${222 - i * 12} 650 ${36 + i * 3}`"
+          />
+        </svg>
         <div id="checks" class="checks">
           <span
             v-for="check in checks"
@@ -395,7 +414,8 @@ onUnmounted(() => {
             class="check"
             :class="{ bad: !check.ok }"
           >
-            {{ check.ok ? '✓ ' : '○ ' }}{{ check.label }}
+            <NavIcon :name="check.ok ? 'tick' : 'circle'" />
+            {{ check.label }}
           </span>
         </div>
       </section>

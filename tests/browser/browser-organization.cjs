@@ -64,8 +64,9 @@ const assert=require('node:assert/strict');
   await page.locator('#tab-stability-recovery').click();assert.equal(await page.getByRole('button',{name:'Только DNS helper',exact:true}).isVisible(),true);
   // Finish the latest destination after an earlier, slow page read.
   await page.route('**/api/github',async r=>{await new Promise(resolve=>setTimeout(resolve,250));await r.fulfill({json:{configured:true,current:'1.7.0'}})});
-  await page.locator('[data-view=updates]').click();await page.locator('[data-view=backups]').click();
   const before=reads.filter(x=>x==='storage').length;
+  await page.locator('[data-view=updates]').click();
+  await page.locator('[data-view=backups]').click();
   await page.waitForFunction(()=>document.querySelector('main').getAttribute('aria-busy')!=='true');assert(reads.filter(x=>x==='storage').length>before);
   assert.equal(await page.locator('.nav[aria-current=page]').getAttribute('data-view'),'backups');
   await page.locator('[data-view=sites]').click();await page.locator('#sites-timers summary').click();

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref } from 'vue';
+import NavIcon from './NavIcon.vue';
 import ToastItem from './ToastItem.vue';
 import Modal from './Modal.vue';
 import { toasts, toastHistory } from '../composables/ui';
@@ -23,8 +24,14 @@ function muteLeavingToast(element: Element) {
 }
 </script>
 <template>
-  <button type="button" class="secondary notification-trigger" @click="historyOpen = true">
-    Уведомления
+  <button
+    type="button"
+    class="secondary notification-trigger"
+    aria-label="Уведомления"
+    title="Уведомления"
+    @click="historyOpen = true"
+  >
+    <NavIcon name="bell" />
   </button>
   <Modal
     :open="historyOpen"

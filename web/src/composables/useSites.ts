@@ -37,25 +37,26 @@ export function useSites() {
     form = reactive({ name: '', domains: '', category: 'custom', quic: false }),
     timerGroup = ref(''),
     minutes = ref(60);
-  const sections = computed(() =>
-    Object.entries(categories)
-      .map(([id, label]) => ({
-        id,
-        label,
-        groups: (draft.value?.groups || [])
-          .map((g, i) => ({ g, i }))
-          .filter(
-            ({ g }) =>
-              (g.category || 'custom') === id &&
-              (!filter.value || filter.value === id) &&
-              (!search.value.trim() ||
-                [g.name, label, ...g.domains].some((t) =>
-                  t.toLowerCase().includes(search.value.toLowerCase().trim())
-                ))
-          ),
-      }))
-      .filter((s) => s.groups.length)
-  );
+  const sections = computed(() => {
+    const query = search.value.trim().toLowerCase();
+    const matches = new Map<string, { g: Group; i: number }[]>();
+    draft.value?.groups.forEach((g, i) => {
+      const id = g.category || 'custom';
+      if (filter.value && filter.value !== id) return;
+      if (
+        query &&
+        ![g.name, categories[id] || '', ...g.domains].some((t) => t.toLowerCase().includes(query))
+      )
+        return;
+      const rows = matches.get(id) ?? [];
+      rows.push({ g, i });
+      matches.set(id, rows);
+    });
+    return Object.entries(categories).flatMap(([id, label]) => {
+      const groups = matches.get(id);
+      return groups ? [{ id, label, groups }] : [];
+    });
+  });
   const summary = computed(() => {
     const gs = draft.value?.groups.filter((g) => g.enabled) || [];
     return (
@@ -83,8 +84,8 @@ export function useSites() {
   }
   function toggle(g: Group) {
     g.enabled = !g.enabled;
-    g.enabled_until = 0;
-    g.timed_previous = false;
+    delete g.enabled_until;
+    delete g.timed_previous;
   }
   function save() {
     if (!draft.value) return;
@@ -95,7 +96,6 @@ export function useSites() {
         .map((x) => x.trim())
         .filter(Boolean),
       category: form.category,
-      block_quic: form.quic,
     };
     if (!values.name) return;
     if (editing.value < 0)
@@ -106,13 +106,15 @@ export function useSites() {
             b.toString(16).padStart(2, '0')
           ).join(''),
         enabled: true,
+        block_quic: form.quic,
         ...values,
       });
     else {
       const g = draft.value.groups[editing.value]!;
       if ((g.block_quic ?? g.id === 'youtube') !== form.quic) {
-        g.quic_until = 0;
-        g.quic_previous = false;
+        g.block_quic = form.quic;
+        delete g.quic_until;
+        delete g.quic_previous;
       }
       Object.assign(g, values);
     }

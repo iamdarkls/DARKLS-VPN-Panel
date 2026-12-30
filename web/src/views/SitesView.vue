@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { vSearchGuard } from '../directives/searchGuard';
+import NavIcon from '../components/NavIcon.vue';
 import CatalogUpdates from '../components/CatalogUpdates.vue';
 import Modal from '../components/Modal.vue';
 import ActionButton from '../components/ActionButton.vue';
@@ -36,7 +37,7 @@ defineExpose({ refresh: async () => {} });
     <CatalogUpdates />
     <div class="toolbar">
       <form class="search" role="search" name="service-search" autocomplete="off" @submit.prevent>
-        <span>⌕</span>
+        <span><NavIcon name="search" /></span>
         <input
           type="search"
           v-search-guard
@@ -54,7 +55,7 @@ defineExpose({ refresh: async () => {} });
         <option value="">Все назначения</option>
         <option v-for="(label, id) in categories" :key="id" :value="id">{{ label }}</option>
       </select>
-      <button id="add-group" class="secondary" :disabled="busy" @click="edit(-1)">
+      <button id="add-group" class="primary" :disabled="busy" @click="edit(-1)">
         + Новая группа
       </button>
     </div>
@@ -66,7 +67,7 @@ defineExpose({ refresh: async () => {} });
       <section v-for="section in sections" :key="section.id" class="purpose-section">
         <div class="purpose-heading">
           <h2>{{ section.label }}</h2>
-          <span class="muted tiny">{{ section.groups.length }} групп</span>
+          <span class="muted tiny">{{ section.groups.length }}</span>
         </div>
         <div class="groups-grid">
           <article
@@ -76,7 +77,12 @@ defineExpose({ refresh: async () => {} });
             :class="{ disabled: !g.enabled }"
           >
             <div class="card-head">
-              <div class="service-icon">
+              <div
+                class="service-icon"
+                :data-service="g.id"
+                :data-category="section.id"
+                aria-hidden="true"
+              >
                 {{
                   icons[g.id] ||
                   (g.id.startsWith('adult-') ? '18+' : g.name.slice(0, 1).toUpperCase())
@@ -104,20 +110,20 @@ defineExpose({ refresh: async () => {} });
             </div>
             <p v-if="catalogNotes[g.id]" class="tiny muted">{{ catalogNotes[g.id] }}</p>
             <div class="card-bottom">
-              <span class="route-tag">{{ g.enabled ? 'ЧЕРЕЗ VPN' : 'ГРУППА ВЫКЛЮЧЕНА' }}</span>
+              <span class="route-tag">{{ g.enabled ? 'Через VPN' : 'Выключено' }}</span>
+              <ActionButton
+                kind="link-button"
+                :disabled="busy"
+                :action="() => temporaryGroup(g.id, 60)"
+              >
+                Включить на час
+              </ActionButton>
               <button class="edit-button" :disabled="busy" @click="edit(i)">Настроить ↗</button>
             </div>
             <p v-if="g.enabled_until || g.quic_until" class="tiny muted">
               До {{ stamp(Math.max(g.enabled_until || 0, g.quic_until || 0)) }} · затем возврат
               прежнего выбора
             </p>
-            <ActionButton
-              kind="link-button"
-              :disabled="busy"
-              :action="() => temporaryGroup(g.id, 60)"
-            >
-              Включить на час
-            </ActionButton>
           </article>
         </div>
       </section>
