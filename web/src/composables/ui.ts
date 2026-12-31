@@ -9,6 +9,7 @@ export interface Toast {
   persistent: boolean;
   onClose?: () => void;
 }
+export const mobileQuery = matchMedia('(max-width: 760px)');
 export const toasts = ref<Toast[]>([]),
   toastHistory = ref<Toast[]>([]);
 let serial = 0;
@@ -24,8 +25,8 @@ export function notice(text: string, error = false, options: Partial<Toast> = {}
     ...options,
   };
   if (toasts.value.some((t) => t.id === item.id)) return;
-  if (document.querySelector('dialog[open]')) toasts.value = [];
-  toasts.value = [...toasts.value.slice(-2), item];
+  const single = mobileQuery.matches || document.querySelector('dialog[open]');
+  toasts.value = single ? [item] : [...toasts.value.slice(-2), item];
   toastHistory.value = [item, ...toastHistory.value].slice(0, 30);
 }
 export function dismiss(id: string, acknowledged = true) {

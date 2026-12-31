@@ -27,7 +27,15 @@ import {
 import { Button } from './components/ui/button';
 import OverviewView from './views/OverviewView.vue';
 import ThemePicker from './components/ThemePicker.vue';
-import { useAction, perform, errorMessage, stamp, usePolling } from './composables/ui';
+import {
+  useAction,
+  perform,
+  errorMessage,
+  stamp,
+  usePolling,
+  mobileQuery,
+  toasts,
+} from './composables/ui';
 import { views, menus, tabs } from './navigation';
 import type { View } from './navigation';
 import PanelBox from './components/PanelBox.vue';
@@ -47,7 +55,6 @@ import ResourcesView from './views/ResourcesView.vue';
 import PasswordView from './views/PasswordView.vue';
 import NavIcon from './components/NavIcon.vue';
 import LogsDialog from './components/LogsDialog.vue';
-const mobileQuery = matchMedia('(max-width: 760px)');
 const mobile = ref(mobileQuery.matches);
 const drawer = ref<HTMLDialogElement>();
 const searching = ref(false);
@@ -159,6 +166,8 @@ async function refresh() {
   }
 }
 watch([view, () => selected[view.value]], () => {
+  // Hide overlays from the previous screen without acknowledging alerts or erasing history.
+  if (mobile.value) toasts.value = [];
   void refresh();
 });
 async function submitLogin() {
