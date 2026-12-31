@@ -10,7 +10,8 @@ let observer: MutationObserver;
 onMounted(() => {
   observer = new MutationObserver(() => {
     void nextTick(() => {
-      target.value = [...document.querySelectorAll('dialog[open]')].at(-1) || document.body;
+      target.value =
+        [...document.querySelectorAll('dialog[open]:not(.rail)')].at(-1) || document.body;
     });
   });
   observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });

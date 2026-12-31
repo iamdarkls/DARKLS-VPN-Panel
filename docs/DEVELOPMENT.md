@@ -27,7 +27,7 @@ npm ci --prefix web
 npm run --prefix web build
 ```
 
-Команда проверяет TypeScript, собирает `web/dist` через Vite и обновляет `web/assets_generated.go`. В нём находятся только gzip-представления трёх production-ресурсов и отпечатки исходников. `web/dist` и `node_modules` не коммитятся; `assets_generated.go` коммитится вместе с исходниками.
+Команда проверяет TypeScript, собирает `web/dist` через Vite и обновляет `web/assets_generated.go`. В нём находятся только gzip-представления пяти ресурсов (HTML, JS, CSS и два набора символов Inter) и отпечатки исходников. `web/dist` и `node_modules` не коммитятся; `assets_generated.go` коммитится вместе с исходниками.
 
 После редактирования компонентов:
 

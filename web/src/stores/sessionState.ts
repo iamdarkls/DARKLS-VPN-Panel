@@ -4,7 +4,7 @@ export const auth = reactive({
   ready: false,
   loggedIn: false,
   user: '',
-  version: '2.5.1',
+  version: '2.6.0',
   error: '',
   epoch: 0,
 });

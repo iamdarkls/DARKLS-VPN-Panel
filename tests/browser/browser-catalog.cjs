@@ -14,6 +14,7 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  });
  await page.goto('http://127.0.0.1:18088');
  await page.locator('#login-form input[name=password]').fill('preview-password');await page.locator('#login-form button').click();
+ await page.locator('[data-view=sites]').click();
  const box=page.locator('.panel-box').filter({has:page.getByRole('heading',{name:'Обновления каталога',exact:true})});
  await box.getByText('Предложений: 2',{exact:true}).waitFor();
  await box.locator('summary').filter({hasText:'Gemini'}).click();await box.getByRole('button',{name:'Отклонить',exact:true}).click();

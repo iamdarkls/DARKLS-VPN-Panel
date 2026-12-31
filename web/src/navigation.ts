@@ -1,4 +1,5 @@
 export const views = {
+  overview: { title: 'Обзор', subtitle: 'Домашняя сеть' },
   sites: { title: 'Сайты и сервисы', subtitle: 'Выбирай, что открывать через твой VPN.' },
   devices: {
     title: 'Устройства',
@@ -28,7 +29,7 @@ export const views = {
 } as const;
 export type View = keyof typeof views;
 export const menus: [string, View[]][] = [
-  ['Маршруты', ['sites', 'devices', 'servers']],
+  ['Маршруты', ['overview', 'sites', 'devices', 'servers']],
   ['Связь', ['diagnostics', 'stability', 'tuning']],
   ['Система', ['updates', 'backups', 'metrics', 'logs', 'settings']],
 ];

@@ -3,11 +3,14 @@ const {chromium}=require('playwright');const assert=require('node:assert/strict'
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH});
  const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  let reads=0;await page.route('**/api/logs',async r=>{reads++;await r.fulfill({json:{events:[{at:1792954914,message:'VPN HTTPS failed: timeout'},{at:1792954929,message:'HTTPS восстановлен'}],watch:'INFO monitor ready\nWARNING sample warning\nERROR sample failure',panel:'INFO panel ready',update:'INFO integrity OK'}})});
- await page.goto('http://127.0.0.1:18088');await page.locator('#login-form input[name=password]').fill('preview-password');await page.locator('#login-form button').click();await page.locator('.card').first().waitFor();
+ await page.goto('http://127.0.0.1:18088');await page.locator('#login-form input[name=password]').fill('preview-password');await page.locator('#login-form button').click();await page.locator('#overview-view').waitFor();
+ await page.locator('.summary-grid article').first().waitFor();
+ await page.locator('.details-button').click();assert.equal(await page.locator('#checks').isVisible(),true);
+ await page.locator('.details-button').click();assert.equal(await page.locator('#checks').isVisible(),false);
  await page.locator('#theme-select').selectOption('dark');
  await page.getByLabel('Свернуть или развернуть меню').click();assert.equal(await page.locator('#app').evaluate(n=>n.classList.contains('sidebar-collapsed')),true);
- await page.reload();await page.locator('.card').first().waitFor();assert.equal(await page.locator('#app').evaluate(n=>n.classList.contains('sidebar-collapsed')),true);
- await page.getByLabel('Свернуть или развернуть меню').click();await page.getByLabel('Поиск раздела').click();await page.getByLabel('Поиск раздела').fill('сервер');assert.equal(await page.locator('.nav').count(),1);await page.getByLabel('Поиск раздела').fill('');
+ await page.reload();await page.locator('#overview-view').waitFor();assert.equal(await page.locator('#app').evaluate(n=>n.classList.contains('sidebar-collapsed')),true);
+ await page.getByLabel('Свернуть или развернуть меню').click();await page.keyboard.press('Control+k');await page.getByLabel('Поиск раздела').click();await page.getByLabel('Поиск раздела').fill('сервер');assert.equal(await page.locator('.nav').count(),1);await page.getByLabel('Поиск раздела').fill('');
  await page.locator('[data-view=metrics]').click();await page.locator('.metric-card').first().waitFor();assert.equal(await page.locator('#metrics-view').evaluate(n=>getComputedStyle(n).animationName),'panel-enter');await page.screenshot({path:'/tmp/darkls-design-desktop.png',fullPage:true});
  assert.equal(reads,0);await page.locator('#open-logs').click();const modal=page.getByRole('dialog',{name:'Журналы',exact:true});await modal.waitFor();assert.equal(await modal.evaluate(n=>getComputedStyle(n).animationName),'dialog-enter');await page.locator('.log-line').first().waitFor();assert.equal(reads,1);
  await page.getByLabel('Источник журнала').selectOption('watch');assert.equal(await page.locator('.log-line').count(),3);await page.getByLabel('Уровень записей').selectOption('error');assert.equal(await page.locator('.log-line').count(),1);

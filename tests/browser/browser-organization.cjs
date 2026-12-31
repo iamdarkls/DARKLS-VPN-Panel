@@ -13,7 +13,7 @@ const assert=require('node:assert/strict');
   await response('storage',{items:[],cleanup:{enabled:true},retention_days:7});
   await page.goto('http://127.0.0.1:18088');
   await page.locator('#login-form input[name=password]').fill('preview-password');
-  await page.locator('#login-form button').click();await page.locator('.card').first().waitFor();
+  await page.locator('#login-form button').click();await page.locator('[data-view=sites]').click();await page.locator('.card').first().waitFor();
   // Moving a form must not duplicate IDs or drop its event handlers.
   assert.deepEqual(await page.evaluate(()=>{const ids=[...document.querySelectorAll('[id]')].map(n=>n.id);return ids.filter((v,i)=>ids.indexOf(v)!==i)}),[]);
   assert.equal(await page.locator('.nav-group').count(),3);
@@ -75,9 +75,11 @@ const assert=require('node:assert/strict');
   for(const width of [1440,390]){
     await page.setViewportSize({width,height:900});
     for(const view of ['updates','servers','diagnostics','stability','tuning','backups','settings','sites']){
+      if(width===390) await page.locator('#open-menu').click();
       await page.locator(`[data-view=${view}]`).click();
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,view+' overflow '+width);
     }
+    if(width===390) await page.locator('#open-menu').click();
     await page.locator('[data-view=updates]').click();await page.locator('#tab-updates-panel').click();
     await page.screenshot({path:`/tmp/darkls-170-updates-${width}.png`,fullPage:true});
   }

@@ -10,7 +10,8 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / 'web'
 GENERATED = WEB / 'assets_generated.go'
-ASSETS = ('index.html', 'assets/panel.js', 'assets/panel.css')
+ASSETS = ('index.html', 'assets/panel.js', 'assets/panel.css',
+          'assets/inter-cyrillic-wght-normal.woff2', 'assets/inter-latin-wght-normal.woff2')
 
 
 def sources():
@@ -38,7 +39,7 @@ def generate():
             target.write(data)
         compressed = output.getvalue()
         url = '/' if name == 'index.html' else '/' + name
-        kind = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css'}[path.suffix]
+        kind = {'.woff2': 'font/woff2', '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css'}[path.suffix]
         digest = hashlib.sha256(data).hexdigest()
         lines.append(f'\t"{url}": {{size: {len(data)}, contentType: "{kind}; charset=utf-8", etag: `W/"{digest}"`, data:')
         chunks = [compressed[i:i + 32] for i in range(0, len(compressed), 32)]

@@ -57,5 +57,5 @@ export function useResources() {
   async function refresh() {
     metrics.value = await api('metrics');
   }
-  return { values, refresh };
+  return { metrics, values, refresh };
 }

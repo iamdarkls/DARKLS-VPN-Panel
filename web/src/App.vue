@@ -24,6 +24,8 @@ import {
   refreshStatus,
   setPower,
 } from './stores/vpn';
+import { Button } from './components/ui/button';
+import OverviewView from './views/OverviewView.vue';
 import ThemePicker from './components/ThemePicker.vue';
 import { useAction, perform, errorMessage, stamp, usePolling } from './composables/ui';
 import { views, menus, tabs } from './navigation';
@@ -45,6 +47,35 @@ import ResourcesView from './views/ResourcesView.vue';
 import PasswordView from './views/PasswordView.vue';
 import NavIcon from './components/NavIcon.vue';
 import LogsDialog from './components/LogsDialog.vue';
+const mobileQuery = matchMedia('(max-width: 760px)');
+const mobile = ref(mobileQuery.matches);
+const drawer = ref<HTMLDialogElement>();
+const searching = ref(false);
+const queryField = ref<HTMLInputElement>();
+const expandedChecks = ref(false);
+function resizeMenu() {
+  drawer.value?.close?.();
+  mobile.value = mobileQuery.matches;
+  closeSearch();
+}
+function closeSearch() {
+  searching.value = false;
+  menuSearch.value = '';
+}
+async function openSearch() {
+  if (mobile.value && !drawer.value?.open) drawer.value?.showModal();
+  searching.value = true;
+  await nextTick();
+  queryField.value?.focus();
+}
+function shortcut(e: KeyboardEvent) {
+  if (!auth.loggedIn || e.altKey || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'k')
+    return;
+  const modal = document.querySelector('dialog[open]');
+  if (modal && modal !== drawer.value) return;
+  e.preventDefault();
+  void openSearch();
+}
 const logsOpen = ref(false),
   collapsed = ref(false),
   menuSearch = ref('');
@@ -61,7 +92,9 @@ watch(
   (value) => {
     if (!value) {
       logsOpen.value = false;
-      menuSearch.value = '';
+      closeSearch();
+      expandedChecks.value = false;
+      view.value = 'overview';
     }
   }
 );
@@ -75,10 +108,13 @@ const filteredMenus = computed(() => {
     .filter(([, items]) => items.length);
 });
 function navigate(id: View) {
+  closeSearch();
+  if (mobile.value) drawer.value?.close();
+  window.scrollTo(0, 0);
   if (id === 'logs') logsOpen.value = true;
   else view.value = id;
 }
-const view = ref<View>('sites'),
+const view = ref<View>('overview'),
   selected = reactive<Record<string, string>>({
     servers: 'main',
     stability: 'history',
@@ -189,11 +225,13 @@ function visible() {
 usePolling(async () => {
   if (auth.loggedIn && !busy.value) {
     await refreshStatus();
-    if (['devices', 'metrics', 'logs'].includes(view.value)) await refresh();
+    if (['overview', 'devices', 'metrics', 'logs'].includes(view.value)) await refresh();
   }
 }, 30000);
 usePolling(refreshOperation, 5000);
 onMounted(async () => {
+  mobileQuery.addEventListener('change', resizeMenu);
+  window.addEventListener('keydown', shortcut);
   window.addEventListener('beforeunload', beforeUnload);
   document.addEventListener('visibilitychange', visible);
   await initialize();
@@ -215,6 +253,8 @@ onMounted(async () => {
   );
 });
 onUnmounted(() => {
+  mobileQuery.removeEventListener('change', resizeMenu);
+  window.removeEventListener('keydown', shortcut);
   window.removeEventListener('beforeunload', beforeUnload);
   document.removeEventListener('visibilitychange', visible);
   stopResizeWatch?.();
@@ -225,16 +265,12 @@ onUnmounted(() => {
   <section v-if="!auth.loggedIn" id="login" class="login">
     <form id="login-form" class="login-card" @submit.prevent="submitLogin">
       <ThemePicker />
-      <div class="brand">
-        D
-        <span>↗</span>
+      <div class="wordmark">
+        <NavIcon name="mark" />
+        DARKLS
+        <span>VPN</span>
       </div>
-      <p class="eyebrow">ДОМАШНЯЯ СЕТЬ</p>
-      <h1>
-        Сеть под
-        <br />
-        контролем.
-      </h1>
+      <h1>Вход в панель</h1>
       <p class="muted">Панель DARKLS VPN для ASUS</p>
       <label>
         Логин
@@ -258,16 +294,46 @@ onUnmounted(() => {
       <p class="tiny muted">Адрес панели: 192.168.50.1:8088</p>
     </form>
   </section>
-  <div v-else id="app" :key="auth.epoch" class="app" :class="{ 'sidebar-collapsed': collapsed }">
-    <aside>
+  <div
+    v-else
+    id="app"
+    :key="auth.epoch"
+    class="app"
+    :class="{ 'sidebar-collapsed': collapsed && !mobile && !searching }"
+  >
+    <component
+      :is="mobile ? 'dialog' : 'aside'"
+      ref="drawer"
+      class="rail"
+      :class="{ compact: collapsed && !mobile && !searching }"
+      aria-label="Меню панели"
+      @close="closeSearch"
+      @click.self="
+        mobile &&
+        $event.clientX > ($event.target as HTMLElement).getBoundingClientRect().right &&
+        drawer?.close()
+      "
+    >
       <div class="sidebar-brand">
         <button
+          v-if="!mobile"
           class="icon-button collapse-menu"
           :aria-expanded="!collapsed"
           aria-label="Свернуть или развернуть меню"
-          @click="collapsed = !collapsed"
+          @click="
+            closeSearch();
+            collapsed = !collapsed;
+          "
         >
           <NavIcon name="menu" />
+        </button>
+        <button
+          v-else
+          class="icon-button collapse-menu"
+          aria-label="Закрыть меню"
+          @click="drawer?.close()"
+        >
+          <NavIcon name="close" />
         </button>
         <a class="wordmark" href="/">
           <NavIcon name="mark" />
@@ -276,8 +342,27 @@ onUnmounted(() => {
         </a>
       </div>
       <div class="router-label">ASUS TUF-BE6500</div>
-      <form role="search" name="panel-section-search" autocomplete="off" @submit.prevent>
+      <button
+        v-show="!searching"
+        class="search-launch"
+        aria-label="Найти раздел"
+        title="Поиск (Ctrl+K)"
+        @click="openSearch"
+      >
+        <NavIcon name="search" />
+        <span>Поиск</span>
+        <kbd v-if="!mobile">Ctrl K</kbd>
+      </button>
+      <form
+        v-show="searching"
+        @keydown.esc.prevent.stop="closeSearch"
+        role="search"
+        name="panel-section-search"
+        autocomplete="off"
+        @submit.prevent
+      >
         <input
+          ref="queryField"
           v-model="menuSearch"
           type="search"
           v-search-guard
@@ -291,6 +376,9 @@ onUnmounted(() => {
           placeholder="Найти раздел…"
           aria-label="Поиск раздела"
         />
+        <button type="button" class="icon-button" aria-label="Закрыть поиск" @click="closeSearch">
+          <NavIcon name="close" />
+        </button>
       </form>
       <nav aria-label="Разделы панели">
         <div v-for="[group, items] in filteredMenus" :key="group" class="nav-group">
@@ -313,38 +401,53 @@ onUnmounted(() => {
         <p v-if="!filteredMenus.length" class="muted">Раздел не найден</p>
       </nav>
       <div class="aside-bottom">
-        <span class="local-label">
-          <span class="mini-dot"></span>
-          Локальная панель
-        </span>
-        <button id="logout" class="link-button" @click="run(logout)">Выйти ↗</button>
-        <span id="version" class="tiny">v{{ auth.version }}</span>
+        <button
+          class="profile"
+          title="Настройки профиля"
+          aria-label="Настройки профиля"
+          @click="navigate('settings')"
+        >
+          <span class="avatar">{{ (auth.user || 'A').slice(0, 1).toUpperCase() }}</span>
+          <span class="identity">
+            {{ auth.user || 'Администратор' }}
+            <small id="version">Панель · v{{ auth.version }}</small>
+          </span>
+        </button>
+        <button
+          id="logout"
+          class="icon-button"
+          aria-label="Выйти"
+          title="Выйти"
+          @click="run(logout)"
+        >
+          <NavIcon name="logout" />
+        </button>
       </div>
-    </aside>
+    </component>
     <main :aria-busy="navigationBusy">
       <header>
-        <div>
+        <button
+          v-if="mobile"
+          id="open-menu"
+          class="icon-button"
+          aria-label="Открыть меню"
+          @click="drawer?.showModal()"
+        >
+          <NavIcon name="drawer" />
+        </button>
+        <div class="page-heading">
           <h1 id="page-title">{{ views[view].title }}</h1>
           <p id="page-subtitle" class="muted">{{ views[view].subtitle }}</p>
         </div>
-        <div id="connection" class="status-pill" :class="{ off: !status.active }">
-          {{
-            status.active
-              ? '● VPN работает'
-              : status.disabled
-                ? '○ VPN выключен'
-                : '◌ Требуется проверка'
-          }}
-        </div>
         <div class="header-actions">
-          <button id="open-logs" class="secondary" @click="logsOpen = true">
+          <Button id="open-logs" title="Журналы" aria-label="Журналы" @click="logsOpen = true">
             <NavIcon name="logs" />
-            Журналы
-          </button>
-          <button class="secondary" @click="view = 'metrics'">
+            <span>Журналы</span>
+          </Button>
+          <Button title="Ресурсы" aria-label="Ресурсы" @click="navigate('metrics')">
             <NavIcon name="metrics" />
-            Ресурсы
-          </button>
+            <span>Ресурсы</span>
+          </Button>
           <Notifications />
           <ThemePicker />
         </div>
@@ -363,27 +466,36 @@ onUnmounted(() => {
         </p>
       </PanelBox>
       <section class="health" :class="{ connected: status.active, paused: status.disabled }">
-        <div>
-          <span id="vpn-light" class="shield">
-            <NavIcon
-              :name="status.active ? 'stability' : status.disabled ? 'power' : 'diagnostics'"
-            />
-          </span>
-          <div>
-            <strong id="vpn-title">
+        <span id="vpn-light" class="shield">
+          <NavIcon
+            :name="status.active ? 'stability' : status.disabled ? 'power' : 'diagnostics'"
+          />
+        </span>
+        <div class="health-copy">
+          <strong id="vpn-title">
+            <span id="connection">
               {{
                 status.active
-                  ? 'Соединение через VPN подтверждено'
+                  ? '● VPN работает'
                   : status.disabled
-                    ? 'Маршрутизация выключена'
+                    ? '○ VPN выключен'
                     : status.routes
-                      ? 'Маршруты подняты, проверяем соединение'
-                      : 'Маршрутизация восстанавливается'
+                      ? 'Проверяем соединение'
+                      : 'Восстанавливаем маршруты'
               }}
-            </strong>
-            <p id="vpn-desc" class="muted">{{ description }}</p>
-          </div>
+            </span>
+          </strong>
+          <p id="vpn-desc" class="muted">{{ description }}</p>
         </div>
+        <button
+          class="details-button"
+          aria-controls="checks"
+          :aria-expanded="expandedChecks"
+          @click="expandedChecks = !expandedChecks"
+        >
+          Проверки
+          <NavIcon name="expand" />
+        </button>
         <button
           id="power"
           class="secondary"
@@ -393,21 +505,7 @@ onUnmounted(() => {
           <NavIcon name="power" />
           {{ status.disabled ? 'Включить VPN' : 'Выключить VPN' }}
         </button>
-        <svg
-          v-once
-          class="signal"
-          viewBox="0 0 640 160"
-          preserveAspectRatio="none"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path
-            v-for="i in 24"
-            :key="i"
-            :d="`M0 180 C 170 180 215 ${100 - i * 6} 340 ${82 - i * 2} S 520 ${222 - i * 12} 650 ${36 + i * 3}`"
-          />
-        </svg>
-        <div id="checks" class="checks">
+        <div v-show="expandedChecks" id="checks" class="checks">
           <span
             v-for="check in checks"
             :key="check.label"
@@ -433,6 +531,12 @@ onUnmounted(() => {
         :items="tabs[view]!"
         :model-value="selected[view]!"
         @update:model-value="selected[view] = $event"
+      />
+      <OverviewView
+        v-show="view === 'overview'"
+        class="view-motion"
+        :ref="(el) => screenRef('overview', el)"
+        @navigate="navigate"
       />
       <SitesView
         class="view-motion"

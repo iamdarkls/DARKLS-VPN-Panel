@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { Button } from './ui/button';
 import { notice, toastHistory, useAction } from '../composables/ui';
 const props = withDefaults(
   defineProps<{
     action: () => Promise<unknown>;
     disabled?: boolean;
-    kind?: string;
+    kind?: 'secondary' | 'primary' | 'danger' | 'link-button';
     success?: string;
   }>(),
   { kind: 'secondary' }
@@ -18,13 +19,13 @@ async function execute() {
 }
 </script>
 <template>
-  <button
+  <Button
+    :variant="kind === 'secondary' ? 'outline' : kind === 'primary' ? 'default' : kind"
     type="button"
-    :class="kind"
     :disabled="disabled || pending"
     :aria-busy="pending"
     @click="run(execute)"
   >
     <slot />
-  </button>
+  </Button>
 </template>

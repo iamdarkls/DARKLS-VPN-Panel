@@ -45,39 +45,9 @@ defineExpose({ refresh });
       tabindex="0"
     >
       <PanelBox
-        title="Панель DARKLS VPN · GitHub"
-        class="wide"
-        description="Источник: iamdarkls/DARKLS-VPN-Panel. Проверяем раз в сутки; установка только по кнопке. Подпись Ed25519 подтверждает автора пакета. Ядро обновляется во вкладке «Ядро Xray»."
+        title="DARKLS VPN Panel"
+        description="iamdarkls/DARKLS-VPN-Panel · Проверка раз в сутки, установка вручную."
       >
-        <div class="settings-grid">
-          <label>
-            Канал обновлений панели
-            <select
-              aria-label="Канал обновлений панели"
-              v-model="channel"
-              @change="channelChanged = true"
-            >
-              <option value="stable">Стабильный</option>
-              <option value="preview">Стабильный + тестовый</option>
-            </select>
-          </label>
-          <CredentialScope>
-            <label>
-              Пароль для смены канала
-              <input
-                id="github-channel-password"
-                v-model="channelPassword"
-                type="password"
-                name="password"
-                autocomplete="current-password"
-              />
-            </label>
-          </CredentialScope>
-          <ActionButton :action="saveChannel">Сохранить канал</ActionButton>
-        </div>
-        <p class="tiny muted">
-          Тестовые сборки устанавливаются только вручную. Xray обновляется независимо.
-        </p>
         <ActionButton id="github-check" :action="check">Проверить обновления</ActionButton>
         <Facts
           id="github-status"
@@ -114,6 +84,7 @@ defineExpose({ refresh });
             ],
           ]"
         />
+        <h3 v-if="github.notes">Что нового</h3>
         <pre id="github-notes" class="log-box">{{ github.notes || '' }}</pre>
         <form
           v-show="latest || github.rollback_available"
@@ -145,6 +116,37 @@ defineExpose({ refresh });
           </ActionButton>
         </form>
         <p id="github-progress" class="tiny muted" role="status">{{ githubProgress }}</p>
+      </PanelBox>
+      <PanelBox title="Канал обновлений" description="Подтверди смену канала паролем панели.">
+        <div class="settings-grid">
+          <label>
+            Канал обновлений панели
+            <select
+              aria-label="Канал обновлений панели"
+              v-model="channel"
+              @change="channelChanged = true"
+            >
+              <option value="stable">Стабильный</option>
+              <option value="preview">Стабильный + тестовый</option>
+            </select>
+          </label>
+          <CredentialScope>
+            <label>
+              Пароль для смены канала
+              <input
+                id="github-channel-password"
+                v-model="channelPassword"
+                type="password"
+                name="password"
+                autocomplete="current-password"
+              />
+            </label>
+          </CredentialScope>
+          <ActionButton :action="saveChannel">Сохранить канал</ActionButton>
+        </div>
+        <p class="tiny muted">
+          Тестовые сборки устанавливаются только вручную. Xray обновляется независимо.
+        </p>
       </PanelBox>
     </div>
     <div

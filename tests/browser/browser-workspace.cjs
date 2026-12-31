@@ -8,7 +8,7 @@ const assert=require('node:assert/strict');
  page.on('dialog',async d=>{dialogs++;if(accept)await d.accept();else await d.dismiss();});
  await page.route('**/api/status',r=>r.fulfill({json:{active:true,xray:true,dns:true,nat:true,udp:true,watch:true}}));
  await page.route('**/api/activity',r=>r.fulfill({json:{summary:{},notifications:[]}}));
- await page.goto('http://127.0.0.1:18088');await page.locator('#login-form input[name=password]').fill('preview-password');await page.locator('#login-form button').click();await page.locator('.card').first().waitFor();
+ await page.goto('http://127.0.0.1:18088');await page.locator('#login-form input[name=password]').fill('preview-password');await page.locator('#login-form button').click();await page.locator('[data-view=sites]').click();await page.locator('.card').first().waitFor();
  // Cancelled closes must retain forms; confirmed closes clear both visible and secret fields.
  await page.locator('[data-view=servers]').click();await page.getByRole('button',{name:'+ Добавить сервер',exact:true}).click();
  const editor=page.locator('.connection-dialog');await editor.getByLabel('Название сервера',{exact:true}).fill('Unsaved');await editor.getByLabel('VLESS-ссылка или outbound JSON',{exact:true}).fill('vless://private-token@private.example:443');await editor.getByLabel('Пароль для управления подключениями').fill('private-password');
